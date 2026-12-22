@@ -19,6 +19,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
@@ -112,6 +113,17 @@ func (s *Saver) Save(ctx context.Context, encoder *yaml.Encoder) error {
 	return nil
 }
 
+// gvrFromKey returns the resource of the object stored at the key.
+// The resource name of a custom resource is only known from its key, <prefix>/<group>/<resource>/...
+func gvrFromKey(prefix, key string, gvk schema.GroupVersionKind) schema.GroupVersionResource {
+	if rest, ok := strings.CutPrefix(key, prefix+"/"+gvk.Group+"/"); ok && gvk.Group != "" {
+		if resource, _, ok := strings.Cut(rest, "/"); ok {
+			return gvk.GroupVersion().WithResource(resource)
+		}
+	}
+	return gvrFromGVK(gvk)
+}
+
 // gvrFromGVK returns the resource the kind is stored under.
 func gvrFromGVK(gvk schema.GroupVersionKind) schema.GroupVersionResource {
 	gr, _, ok := wellknown.CorrectGroupResource(schema.GroupResource{
@@ -151,7 +163,7 @@ func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, 
 
 	gvk := obj.GroupVersionKind()
 
-	gvr := gvrFromGVK(gvk)
+	gvr := gvrFromKey(s.Prefix, string(kv.Key), gvk)
 
 	rp := handle.ResourcePatch{}
 	rp.TypeMeta = handle.ResourcePatchType

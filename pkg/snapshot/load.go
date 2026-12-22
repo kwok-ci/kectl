@@ -32,6 +32,7 @@ import (
 	"github.com/kwok-ci/kectl/pkg/utils/heap"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -91,6 +92,8 @@ func (l *Loader) AllowHandle(ctx context.Context) context.CancelFunc {
 
 // Load loads the resources to cluster
 func (l *Loader) Load(ctx context.Context, decoder *yaml.Decoder) error {
+	// Custom resources may come before their definitions, so they are applied last.
+	var customResources []*unstructured.Unstructured
 
 	for ctx.Err() == nil {
 		obj, err := decoder.DecodeUnstructured()
@@ -110,17 +113,73 @@ func (l *Loader) Load(ctx context.Context, decoder *yaml.Decoder) error {
 			break
 		}
 
-		err = l.applyResource(ctx, obj)
-		if err != nil {
+		gvk := obj.GroupVersionKind()
+		gr, _, ok := wellknown.CorrectGroupResource(schema.GroupResource{
+			Group:    gvk.Group,
+			Resource: gvk.Kind,
+		})
+		if !ok {
+			customResources = append(customResources, obj)
+			continue
+		}
+		l.applyResource(ctx, gvk.GroupVersion().WithResource(gr.Resource), obj)
+	}
+
+	if len(customResources) == 0 || ctx.Err() != nil {
+		return nil
+	}
+
+	resources, err := l.customResourceNames(ctx)
+	if err != nil {
+		return err
+	}
+	for _, obj := range customResources {
+		if ctx.Err() != nil {
+			break
+		}
+		gvk := obj.GroupVersionKind()
+		resource, ok := resources[gvk.GroupKind()]
+		if !ok {
 			slog.Warn("failed to apply resource",
-				"err", err,
-				"kind", obj.GetKind(),
+				"err", "no CustomResourceDefinition found",
+				"group", gvk.Group,
+				"kind", gvk.Kind,
 				"name", handle.KObj(obj),
 			)
+			continue
 		}
+		l.applyResource(ctx, gvk.GroupVersion().WithResource(resource), obj)
 	}
 
 	return nil
+}
+
+// customResourceNames returns the resource name of each kind defined by the CustomResourceDefinitions in the cluster.
+func (l *Loader) customResourceNames(ctx context.Context) (map[schema.GroupKind]string, error) {
+	names := map[schema.GroupKind]string{}
+	_, err := l.Client.Get(ctx, l.Prefix,
+		client.WithGR(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"}),
+		client.WithResponse(func(kv *client.KeyValue) error {
+			var crd struct {
+				Spec struct {
+					Group string `json:"group"`
+					Names struct {
+						Kind   string `json:"kind"`
+						Plural string `json:"plural"`
+					} `json:"names"`
+				} `json:"spec"`
+			}
+			if err := json.Unmarshal(kv.Value, &crd); err != nil {
+				return fmt.Errorf("failed to decode %s: %w", kv.Key, err)
+			}
+			names[schema.GroupKind{Group: crd.Spec.Group, Kind: crd.Spec.Names.Kind}] = crd.Spec.Names.Plural
+			return nil
+		}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list custom resource definitions: %w", err)
+	}
+	return names, nil
 }
 
 // Replay replays the resources to cluster
@@ -320,40 +379,52 @@ func (l *Loader) putData(ctx context.Context, gvr schema.GroupVersionResource, o
 	return nil
 }
 
+// applyPatch applies a patch created by ResourcePatch.SetContent.
+func applyPatch(obj *unstructured.Unstructured, patchData []byte) ([]byte, error) {
+	patchMeta, err := PatchMetaFromStruct(obj.GroupVersionKind())
+	if err != nil {
+		return nil, fmt.Errorf("failed to lookup patch meta: %w", err)
+	}
+
+	if patchMeta == nil {
+		original, err := obj.MarshalJSON()
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal resource: %w", err)
+		}
+		data, err := jsonpatch.MergePatch(original, patchData)
+		if err != nil {
+			return nil, fmt.Errorf("failed to merge patch: %w", err)
+		}
+		return data, nil
+	}
+
+	m := map[string]any{}
+	err = json.Unmarshal(patchData, &m)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal patch data: %w", err)
+	}
+
+	dataMap, err := strategicpatch.StrategicMergeMapPatchUsingLookupPatchMeta(obj.Object, m, patchMeta)
+	if err != nil {
+		return nil, fmt.Errorf("failed to merge patch: %w", err)
+	}
+
+	data, err := json.Marshal(dataMap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal patch data: %w", err)
+	}
+	return data, nil
+}
+
 func (l *Loader) patchData(ctx context.Context, gvr schema.GroupVersionResource, obj *unstructured.Unstructured, patchData []byte) error {
 	mediaType, err := encoding.MediaTypeFromGVR(l.Codecs, gvr)
 	if err != nil {
 		return fmt.Errorf("failed to get media type: %w", err)
 	}
 
-	gvk, _, err := l.Scheme.ObjectKinds(obj)
+	data, err := applyPatch(obj, patchData)
 	if err != nil {
-		return fmt.Errorf("failed to lookup gvk: %w", err)
-	}
-
-	sobj, err := l.Scheme.New(gvk[0])
-	if err != nil {
-		return fmt.Errorf("failed to new gvk: %w", err)
-	}
-	statusPatchMeta, err := strategicpatch.NewPatchMetaFromStruct(sobj)
-	if err != nil {
-		return fmt.Errorf("failed to lookup patch meta: %w", err)
-	}
-
-	m := map[string]any{}
-	err = json.Unmarshal(patchData, &m)
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal patch data: %w", err)
-	}
-
-	dataMap, err := strategicpatch.StrategicMergeMapPatchUsingLookupPatchMeta(obj.Object, m, statusPatchMeta)
-	if err != nil {
-		return fmt.Errorf("failed to merge patch: %w", err)
-	}
-
-	data, err := json.Marshal(dataMap)
-	if err != nil {
-		return fmt.Errorf("failed to marshal patch data: %w", err)
+		return err
 	}
 
 	dataStore := data
@@ -377,32 +448,19 @@ func (l *Loader) patchData(ctx context.Context, gvr schema.GroupVersionResource,
 	return nil
 }
 
-func (l *Loader) applyResource(ctx context.Context, obj *unstructured.Unstructured) error {
-	gvk := obj.GroupVersionKind()
-
-	gr, _, ok := wellknown.CorrectGroupResource(schema.GroupResource{
-		Group:    gvk.Group,
-		Resource: gvk.Kind,
-	})
-	if !ok {
-		return fmt.Errorf("failed to correct group resource for kind %s in group %s", gvk.Kind, gvk.Group)
-	}
-
-	gvr := schema.GroupVersionResource{
-		Group:    gvk.Group,
-		Version:  gvk.Version,
-		Resource: gr.Resource,
-	}
-
+func (l *Loader) applyResource(ctx context.Context, gvr schema.GroupVersionResource, obj *unstructured.Unstructured) {
 	if l.tracksData[gvr] == nil {
 		l.tracksData[gvr] = map[handle.ObjectRef]json.RawMessage{}
 	}
 
 	err := l.putData(ctx, gvr, obj)
 	if err != nil {
-		return fmt.Errorf("failed to put data: %w", err)
+		slog.Warn("failed to apply resource",
+			"err", err,
+			"kind", obj.GetKind(),
+			"name", handle.KObj(obj),
+		)
 	}
-	return nil
 }
 
 func (l *Loader) applyResourcePatch(ctx context.Context, resourcePatch *handle.ResourcePatch) {
