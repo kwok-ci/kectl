@@ -134,6 +134,8 @@ func getCommand(ctx context.Context, etcdclient client.Client, flags *getFlagpol
 			if err != nil {
 				return err
 			}
+			// The changes up to rev are already part of the list.
+			rev++
 		}
 
 		opOpts = append(opOpts, client.WithRevision(rev))
