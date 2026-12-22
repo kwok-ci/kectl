@@ -18,9 +18,12 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
@@ -64,7 +67,7 @@ func newCtlRecordCommand() *cobra.Command {
 	return cmd
 }
 
-func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordFlagpole) error {
+func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordFlagpole) (err error) {
 	saver, err := snapshot.NewSaver(snapshot.SaveConfig{
 		Client: etcdclient,
 		Prefix: flags.Prefix,
@@ -80,13 +83,18 @@ func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordF
 		return err
 	}
 	defer func() {
-		_ = f.Close()
+		err = errors.Join(err, f.Close())
 	}()
 
 	wc := compress.Compress(flags.Path, f)
 	defer func() {
-		_ = wc.Close()
+		err = errors.Join(err, wc.Close())
 	}()
+
+	// Stop on a signal instead of being killed by it, so that the
+	// compressed recording is flushed and closed properly.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	var writer io.Writer = wc
 
