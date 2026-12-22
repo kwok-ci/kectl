@@ -29,7 +29,7 @@ type jsonPrinter struct {
 }
 
 func (p *jsonPrinter) Print(kv *client.KeyValue) error {
-	value := kv.Value
+	value := objectValue(kv)
 	inMediaType, err := encoding.DetectMediaType(value)
 	if err != nil {
 		return err
