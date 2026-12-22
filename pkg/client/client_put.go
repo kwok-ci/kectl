@@ -42,6 +42,8 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
 	resp, err := c.client.Put(ctx, path, string(value), opts...)
 	if err != nil {
 		return err

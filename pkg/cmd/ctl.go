@@ -58,7 +58,7 @@ func NewCtlCommand() *cobra.Command {
 	cmd.PersistentFlags().StringSliceVar(&flags.Endpoints, "endpoints", []string{"127.0.0.1:2379"}, "gRPC endpoints")
 
 	cmd.PersistentFlags().DurationVar(&flags.DialTimeout, "dial-timeout", defaultDialTimeout, "dial timeout for client connections")
-	cmd.PersistentFlags().DurationVar(&flags.CommandTimeOut, "command-timeout", defaultCommandTimeOut, "timeout for short running command (excluding dial timeout)")
+	cmd.PersistentFlags().DurationVar(&flags.CommandTimeOut, "command-timeout", defaultCommandTimeOut, "timeout for each get, put and delete request to etcd, 0 means no timeout")
 	cmd.PersistentFlags().DurationVar(&flags.KeepAliveTime, "keepalive-time", defaultKeepAliveTime, "keepalive time for client connections")
 	cmd.PersistentFlags().DurationVar(&flags.KeepAliveTimeout, "keepalive-timeout", defaultKeepAliveTimeOut, "keepalive timeout for client connections")
 

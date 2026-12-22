@@ -96,9 +96,13 @@ func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
 	return nil
 }
 
+// defaultPageLimit keeps each request small, as the snapshot covers the whole registry.
+const defaultPageLimit = 500
+
 // Save saves the snapshot of cluster
 func (s *Saver) Save(ctx context.Context, encoder *yaml.Encoder) error {
 	rev, err := s.Client.Get(ctx, s.Prefix,
+		client.WithPageLimit(defaultPageLimit),
 		client.WithResponse(func(kv *client.KeyValue) error {
 			return s.save(encoder, kv)
 		}),

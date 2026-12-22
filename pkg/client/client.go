@@ -19,6 +19,7 @@ package client
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -43,20 +44,44 @@ type Client interface {
 
 // client is the etcd client.
 type client struct {
-	client *clientv3.Client
+	client         *clientv3.Client
+	requestTimeout time.Duration
+}
+
+// withRequestTimeout bounds a single etcd request, no timeout is applied if it is not set.
+func (c *client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.requestTimeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.requestTimeout)
+}
+
+// ClientOption is the option for the client.
+type ClientOption func(*client)
+
+// WithRequestTimeout sets the timeout of each get, put and delete request.
+// A paginated get applies it to every page, watches are not affected.
+func WithRequestTimeout(timeout time.Duration) ClientOption {
+	return func(c *client) {
+		c.requestTimeout = timeout
+	}
 }
 
 type Config = clientv3.Config
 
 // NewClient creates a new etcd client.
-func NewClient(conf Config) (Client, error) {
+func NewClient(conf Config, opts ...ClientOption) (Client, error) {
 	cli, err := clientv3.New(conf)
 	if err != nil {
 		return nil, err
 	}
-	return &client{
+	c := &client{
 		client: cli,
-	}, nil
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c, nil
 }
 
 // Op is the option for the operation.

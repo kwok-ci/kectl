@@ -42,6 +42,8 @@ func (c *client) Delete(ctx context.Context, prefix string, opOpts ...OpOption) 
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
 	resp, err := c.client.Delete(ctx, path, opts...)
 	if err != nil {
 		return err
