@@ -46,8 +46,9 @@ type SaveConfig struct {
 type Saver struct {
 	SaveConfig
 
-	rev      int64
-	track    map[handle.ObjectRef]json.RawMessage
+	rev int64
+	// track holds the last recorded state of each object, by kind as different kinds can share a name.
+	track    map[schema.GroupVersionKind]map[handle.ObjectRef]json.RawMessage
 	baseTime time.Time
 	clock    clock.PassiveClock
 }
@@ -57,9 +58,17 @@ func NewSaver(saveConfig SaveConfig) (*Saver, error) {
 
 	return &Saver{
 		SaveConfig: saveConfig,
-		track:      map[handle.ObjectRef]json.RawMessage{},
+		track:      map[schema.GroupVersionKind]map[handle.ObjectRef]json.RawMessage{},
 		clock:      clock.RealClock{},
 	}, nil
+}
+
+// trackOf returns the tracked objects of the kind.
+func (s *Saver) trackOf(gvk schema.GroupVersionKind) map[handle.ObjectRef]json.RawMessage {
+	if s.track[gvk] == nil {
+		s.track[gvk] = map[handle.ObjectRef]json.RawMessage{}
+	}
+	return s.track[gvk]
 }
 
 func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
@@ -92,7 +101,7 @@ func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
 		return err
 	}
 
-	s.track[handle.KObj(obj)] = data
+	s.trackOf(obj.GroupVersionKind())[handle.KObj(obj)] = data
 	return nil
 }
 
@@ -165,12 +174,12 @@ func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, 
 			return nil, err
 		}
 
-		err = rp.SetContent(obj, s.track, patchMeta)
+		err = rp.SetContent(obj, s.trackOf(gvk), patchMeta)
 		if err != nil {
 			return nil, err
 		}
 	default:
-		rp.SetDelete(obj, s.track)
+		rp.SetDelete(obj, s.trackOf(gvk))
 	}
 
 	return &rp, nil
