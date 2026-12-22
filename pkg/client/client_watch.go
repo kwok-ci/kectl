@@ -29,7 +29,7 @@ func (c *client) Watch(ctx context.Context, prefix string, opOpts ...OpOption) e
 		return fmt.Errorf("response is required")
 	}
 
-	prefix, single, err := c.getPrefix(prefix, opt)
+	path, single, err := getPrefix(prefix, opt.gr, opt.name, opt.namespace)
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (c *client) Watch(ctx context.Context, prefix string, opOpts ...OpOption) e
 
 	opts = append(opts, clientv3.WithPrevKV())
 
-	watchChan := c.client.Watch(ctx, prefix, opts...)
+	watchChan := c.client.Watch(ctx, path, opts...)
 	for watchResp := range watchChan {
 		for _, event := range watchResp.Events {
 			r := &KeyValue{

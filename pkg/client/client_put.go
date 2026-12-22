@@ -25,7 +25,7 @@ import (
 
 func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ...OpOption) error {
 	opt := opOption(opOpts)
-	prefix, single, err := c.getPrefix(prefix, opt)
+	path, single, err := getPrefix(prefix, opt.gr, opt.name, opt.namespace)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
-	resp, err := c.client.Put(ctx, prefix, string(value), opts...)
+	resp, err := c.client.Put(ctx, path, string(value), opts...)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 			}
 		} else {
 			r = &KeyValue{
-				Key:   []byte(prefix),
+				Key:   []byte(path),
 				Value: value,
 			}
 		}
