@@ -51,6 +51,13 @@ func (c *client) Watch(ctx context.Context, prefix string, opOpts ...OpOption) e
 
 	watchChan := c.client.Watch(ctx, prefix, opts...)
 	for watchResp := range watchChan {
+		if err := watchResp.Err(); err != nil {
+			// Stopping the watch through the context is not a failure.
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("watch failed: %w", err)
+		}
 		for _, event := range watchResp.Events {
 			r := &KeyValue{
 				Key:   event.Kv.Key,
@@ -64,6 +71,9 @@ func (c *client) Watch(ctx context.Context, prefix string, opOpts ...OpOption) e
 				return err
 			}
 		}
+	}
+	if ctx.Err() == nil {
+		return fmt.Errorf("watch closed unexpectedly")
 	}
 	return nil
 }
