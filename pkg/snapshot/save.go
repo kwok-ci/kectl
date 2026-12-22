@@ -19,13 +19,14 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/snapshot/handle"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
+	"github.com/kwok-ci/kectl/pkg/wellknown"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -111,6 +112,20 @@ func (s *Saver) Save(ctx context.Context, encoder *yaml.Encoder) error {
 	return nil
 }
 
+// gvrFromGVK returns the resource the kind is stored under.
+func gvrFromGVK(gvk schema.GroupVersionKind) schema.GroupVersionResource {
+	gr, _, ok := wellknown.CorrectGroupResource(schema.GroupResource{
+		Group:    gvk.Group,
+		Resource: gvk.Kind,
+	})
+	if ok {
+		return gvk.GroupVersion().WithResource(gr.Resource)
+	}
+
+	gvr, _ := meta.UnsafeGuessKindToResource(gvk)
+	return gvr
+}
+
 func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, error) {
 	lastValue := kv.Value
 	if lastValue == nil {
@@ -136,12 +151,7 @@ func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, 
 
 	gvk := obj.GroupVersionKind()
 
-	// Create GVR from GVK using scheme
-	gvr := schema.GroupVersionResource{
-		Group:    gvk.Group,
-		Version:  gvk.Version,
-		Resource: strings.ToLower(gvk.Kind) + "s", // Pluralize kind
-	}
+	gvr := gvrFromGVK(gvk)
 
 	rp := handle.ResourcePatch{}
 	rp.TypeMeta = handle.ResourcePatchType
