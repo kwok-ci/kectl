@@ -59,29 +59,6 @@ func NewClient(conf Config) (Client, error) {
 	}, nil
 }
 
-func (c *client) getPrefix(prefix string, opt Op) (string, bool, error) {
-	var single bool
-	var arr [4]string
-	s := arr[:0]
-	s = append(s, prefix)
-
-	if !opt.gr.Empty() {
-		p, err := PrefixFromGR(opt.gr)
-		if err != nil {
-			return "", false, err
-		}
-		s = append(s, p)
-		if opt.namespace != "" {
-			s = append(s, opt.namespace)
-		}
-		if opt.name != "" {
-			s = append(s, opt.name)
-			single = true
-		}
-	}
-	return strings.Join(s, "/"), single, nil
-}
-
 // Op is the option for the operation.
 type Op struct {
 	gr        schema.GroupResource

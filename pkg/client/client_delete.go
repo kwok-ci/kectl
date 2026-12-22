@@ -24,14 +24,14 @@ import (
 
 func (c *client) Delete(ctx context.Context, prefix string, opOpts ...OpOption) error {
 	opt := opOption(opOpts)
-	prefix, _, err := c.getPrefix(prefix, opt)
+	path, single, err := getPrefix(prefix, opt.gr, opt.name, opt.namespace)
 	if err != nil {
 		return err
 	}
 
 	opts := []clientv3.OpOption{}
 
-	if opt.name == "" {
+	if !single {
 		opts = append(opts, clientv3.WithPrefix())
 	}
 
@@ -42,7 +42,7 @@ func (c *client) Delete(ctx context.Context, prefix string, opOpts ...OpOption) 
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
-	resp, err := c.client.Delete(ctx, prefix, opts...)
+	resp, err := c.client.Delete(ctx, path, opts...)
 	if err != nil {
 		return err
 	}
