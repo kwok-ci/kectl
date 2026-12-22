@@ -1,4 +1,5 @@
 //go:build kubernetes_protomessage_one_more_release
+// +build kubernetes_protomessage_one_more_release
 
 /*
 Copyright The Kubernetes Authors.
