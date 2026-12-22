@@ -27,6 +27,15 @@ type Printer interface {
 	Print(kv *client.KeyValue) error
 }
 
+// objectValue returns the value to print for kv.
+// A deleted key has no value, so its last known value is used instead.
+func objectValue(kv *client.KeyValue) []byte {
+	if kv.Value == nil {
+		return kv.PrevValue
+	}
+	return kv.Value
+}
+
 func NewPrinter(w io.Writer, printerType string) (Printer, error) {
 	switch printerType {
 	case "key":

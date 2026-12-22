@@ -31,7 +31,7 @@ type yamlPrinter struct {
 }
 
 func (p *yamlPrinter) Print(kv *client.KeyValue) error {
-	value := kv.Value
+	value := objectValue(kv)
 	inMediaType, err := encoding.DetectMediaType(value)
 	if err != nil {
 		_, err0 := fmt.Fprintf(p.w, "---\n# %s | raw | %v\n# %s\n", kv.Key, err, value)
