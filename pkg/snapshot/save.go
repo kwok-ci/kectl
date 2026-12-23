@@ -19,6 +19,7 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -74,7 +75,8 @@ func (s *Saver) trackOf(gvk schema.GroupVersionKind) map[handle.ObjectRef]json.R
 	return s.track[gvk]
 }
 
-func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
+// decode returns the object of kv and its JSON. It is the last known one if kv is deleted.
+func (s *Saver) decode(kv *client.KeyValue) (*unstructured.Unstructured, []byte, error) {
 	value := kv.Value
 	if value == nil {
 		value = kv.PrevValue
@@ -82,17 +84,34 @@ func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
 
 	inMediaType, err := encoding.DetectMediaType(value)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	_, data, err := encoding.Convert(s.Codecs, inMediaType, encoding.JSONMediaType, value)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	obj := &unstructured.Unstructured{}
 	err = obj.UnmarshalJSON(data)
 	if err != nil {
-		return err
+		return nil, nil, err
+	}
+	return obj, data, nil
+}
+
+// warnSkipped tells that an object or change is missing in the recording, for example because its value is encrypted.
+func warnSkipped(what string, kv *client.KeyValue, err error) {
+	slog.Warn("the recording is incomplete, skip "+what+" that can not be decoded",
+		"err", err,
+		"key", string(kv.Key),
+	)
+}
+
+func (s *Saver) save(encoder *yaml.Encoder, kv *client.KeyValue) error {
+	obj, data, err := s.decode(kv)
+	if err != nil {
+		warnSkipped("an object", kv, err)
+		return nil
 	}
 
 	if obj.GetName() == "" {
@@ -150,22 +169,14 @@ func gvrFromGVK(gvk schema.GroupVersionKind) schema.GroupVersionResource {
 }
 
 func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, error) {
-	lastValue := kv.Value
-	if lastValue == nil {
-		lastValue = kv.PrevValue
-	}
-	inMediaType, err := encoding.DetectMediaType(lastValue)
+	obj, _, err := s.decode(kv)
 	if err != nil {
-		return nil, err
-	}
-	_, data, err := encoding.Convert(s.Codecs, inMediaType, encoding.JSONMediaType, lastValue)
-	if err != nil {
-		return nil, err
-	}
-	obj := &unstructured.Unstructured{}
-	err = obj.UnmarshalJSON(data)
-	if err != nil {
-		return nil, err
+		what := "a change"
+		if kv.Value == nil {
+			what = "a deletion"
+		}
+		warnSkipped(what, kv, err)
+		return nil, nil
 	}
 
 	if obj.GetName() == "" {
