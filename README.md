@@ -55,6 +55,12 @@ kectl patch services -n default kubernetes --type merge -p '{"metadata":{"creati
 kectl get services -n default kubernetes -o yaml | sed 's/creationTimestamp: .*/creationTimestamp: "2006-01-02T15:04:05Z"/' | kectl apply -f -
 ```
 
+### Label data
+
+``` bash
+kectl label services -n default kubernetes tier=frontend
+```
+
 ### Validation of custom resources
 
 `put` and `patch` validate custom resources against the schema and the CEL rules of their CustomResourceDefinition,

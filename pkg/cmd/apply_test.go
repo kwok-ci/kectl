@@ -164,3 +164,45 @@ func TestReplaceKeepsStatus(t *testing.T) {
 		t.Errorf("phase = %q, node = %q", phase, node)
 	}
 }
+
+func TestLabelAndAnnotate(t *testing.T) {
+	labeled := strings.Replace(foo, `"name":"a"`, `"name":"a","labels":{"x":"1"},"annotations":{"x":"1"}`, 1)
+	for _, tt := range []struct {
+		name      string
+		args      []string
+		overwrite bool
+		want      map[string]string
+		wantErr   string
+	}{
+		{name: "add", args: []string{"y=2"}, want: map[string]string{"x": "1", "y": "2"}},
+		{name: "remove", args: []string{"x-"}},
+		{name: "same value", args: []string{"x=1"}, want: map[string]string{"x": "1"}},
+		{name: "existing", args: []string{"x=2"}, wantErr: "--overwrite"},
+		{name: "overwrite", args: []string{"x=2"}, overwrite: true, want: map[string]string{"x": "2"}},
+		{name: "set and remove", args: []string{"x=1", "x-"}, wantErr: "both"},
+		{name: "no value", args: []string{"x"}, wantErr: "key=value"},
+		{name: "invalid key", args: []string{"a b=1"}, wantErr: "invalid"},
+	} {
+		for _, m := range []metadataMap{labels, annotations} {
+			t.Run(m.name+"/"+tt.name, func(t *testing.T) {
+				store := fakeStore{foosKey: foos, fooKey: labeled}
+				flags := &labelFlagpole{Output: "none", Prefix: "/registry", Overwrite: tt.overwrite, Validate: true}
+				err := metadataCommand(t.Context(), newFakeClient(store), flags, m, append([]string{"foo", "a"}, tt.args...))
+				checkError(t, err, tt.wantErr)
+				if tt.wantErr != "" {
+					tt.want = map[string]string{"x": "1"}
+				}
+				if got := m.get(load(t, store, fooKey)); !reflect.DeepEqual(got, tt.want) {
+					t.Errorf("got %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+
+	if _, _, err := labels.parse([]string{"x=a b"}); err == nil {
+		t.Error("a label with a space must be refused")
+	}
+	if _, _, err := annotations.parse([]string{"x=a b"}); err != nil {
+		t.Error(err)
+	}
+}
