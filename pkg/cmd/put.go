@@ -45,6 +45,7 @@ type putFlagpole struct {
 	Path         string
 	Prefix       string
 	AllNamespace bool
+	Validate     bool
 }
 
 func newCtlPutCommand() *cobra.Command {
@@ -73,6 +74,7 @@ func newCtlPutCommand() *cobra.Command {
 	cmd.Flags().StringVar(&flags.Prefix, "prefix", "/registry", "prefix to prepend to the resource")
 	cmd.Flags().StringVar(&flags.Path, "path", "", "path of the file")
 	cmd.Flags().BoolVarP(&flags.AllNamespace, "all-namespace", "A", false, "all namespace")
+	cmd.Flags().BoolVar(&flags.Validate, "validate", true, "validate custom resources against their custom resource definition")
 
 	return cmd
 }
@@ -116,6 +118,8 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		return err
 	}
 
+	validator := newCustomResourceValidator()
+
 	// put stores the object, custom is nil if it is not a known custom resource.
 	put := func(obj *unstructured.Unstructured, custom *customresource.Resource) error {
 		targetName := obj.GetName()
@@ -152,6 +156,12 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		uid := obj.GetUID()
 		if uid == "" {
 			obj.SetUID(uuid.NewUUID())
+		}
+
+		if flags.Validate {
+			if err := validator.validate(ctx, custom, obj, nil); err != nil {
+				return err
+			}
 		}
 
 		data, err := encodeForStorage(obj, mediaType)
