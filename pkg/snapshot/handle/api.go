@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/apis/action/v1alpha1"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
@@ -44,6 +45,7 @@ func (r *ResourcePatch) SetDelete(obj metav1.Object, track map[ObjectRef]json.Ra
 }
 
 // SetContent sets the content of the ResourcePatch.
+// The patch is a strategic merge patch, or a JSON merge patch if patchMeta is nil.
 func (r *ResourcePatch) SetContent(obj metav1.Object, track map[ObjectRef]json.RawMessage, patchMeta strategicpatch.LookupPatchMeta) error {
 	key := KObj(obj)
 
@@ -62,7 +64,12 @@ func (r *ResourcePatch) SetContent(obj metav1.Object, track map[ObjectRef]json.R
 	}
 
 	track[key] = modified
-	patch, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(original, modified, patchMeta)
+	var patch []byte
+	if patchMeta == nil {
+		patch, err = jsonpatch.CreateMergePatch(original, modified)
+	} else {
+		patch, err = strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(original, modified, patchMeta)
+	}
 	if err != nil {
 		return err
 	}
