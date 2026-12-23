@@ -39,6 +39,11 @@ func (c *putClient) Put(_ context.Context, _ string, value []byte, _ ...client.O
 	return nil
 }
 
+// Get finds no custom resource definitions.
+func (c *putClient) Get(context.Context, string, ...client.OpOption) (int64, error) {
+	return 1, nil
+}
+
 func TestPutNamespace(t *testing.T) {
 	const (
 		unset   = `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}`

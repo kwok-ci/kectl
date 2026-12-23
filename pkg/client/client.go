@@ -46,17 +46,11 @@ type client struct {
 	client *clientv3.Client
 }
 
-type Config = clientv3.Config
-
-// NewClient creates a new etcd client.
-func NewClient(conf Config) (Client, error) {
-	cli, err := clientv3.New(conf)
-	if err != nil {
-		return nil, err
-	}
+// NewClient creates a new client on top of the etcd client.
+func NewClient(cli *clientv3.Client) Client {
 	return &client{
 		client: cli,
-	}, nil
+	}
 }
 
 // Op is the option for the operation.
