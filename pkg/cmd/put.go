@@ -17,17 +17,22 @@ limitations under the License.
 package cmd
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/customresource"
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
+	utilyaml "github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -278,37 +283,109 @@ func defaultNamespace(gr schema.GroupResource, custom *customresource.Resource, 
 }
 
 func decodeToUnstructured(reader io.Reader, visitFunc func(obj *unstructured.Unstructured) error) error {
-	d := yaml.NewYAMLToJSONDecoder(reader)
-
+	r := yaml.NewYAMLReader(bufio.NewReader(reader))
 	for {
-		obj := &unstructured.Unstructured{}
-		err := d.Decode(&obj)
+		doc, err := r.Read()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err
 		}
-
-		if obj.IsList() {
+		objs, err := decodeDocument(doc)
+		if err != nil {
+			return err
+		}
+		for _, obj := range objs {
+			if !obj.IsList() {
+				if err := visitFunc(obj); err != nil {
+					return err
+				}
+				continue
+			}
 			err = obj.EachListItem(func(object runtime.Object) error {
 				obj := object.(*unstructured.Unstructured)
 				if len(obj.Object) == 0 {
 					return nil
 				}
-				return visitFunc(object.(*unstructured.Unstructured))
+				return visitFunc(obj)
 			})
 			if err != nil {
 				return err
 			}
-		} else {
-			if len(obj.Object) == 0 {
-				continue
-			}
-			err = visitFunc(obj)
-			if err != nil {
-				return err
-			}
 		}
+	}
+}
+
+// decodeDocument returns the objects of a YAML document. There is more than one if it consists of
+// JSON objects that follow each other, as printed by get -o json. YAML would ignore all but the first.
+func decodeDocument(doc []byte) ([]*unstructured.Unstructured, error) {
+	values, err := splitJSON(doc)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) == 0 {
+		value, err := utilyaml.YAMLToJSON(doc)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+
+	var objs []*unstructured.Unstructured
+	for _, value := range values {
+		if string(bytes.TrimSpace(value)) == "null" {
+			continue
+		}
+		obj := &unstructured.Unstructured{}
+		if err := obj.UnmarshalJSON(value); err != nil {
+			return nil, err
+		}
+		objs = append(objs, obj)
+	}
+	return objs, nil
+}
+
+// splitJSON returns the JSON objects that follow each other, or none if the data does not start with one.
+func splitJSON(data []byte) ([]json.RawMessage, error) {
+	// JSON would replace invalid characters, while YAML refuses them.
+	if !utf8.Valid(data) {
+		return nil, nil
+	}
+	var values []json.RawMessage
+	for data = skipComments(data); len(data) != 0; data = skipComments(data) {
+		if values == nil && data[0] != '{' {
+			return nil, nil
+		}
+		var value json.RawMessage
+		d := json.NewDecoder(bytes.NewReader(data))
+		if err := d.Decode(&value); err != nil {
+			if values == nil {
+				// It can still be a flow mapping of YAML.
+				return nil, nil
+			}
+			return nil, fmt.Errorf("invalid data after a JSON object: %w", err)
+		}
+		values = append(values, value)
+		data = data[d.InputOffset():]
+	}
+	return values, nil
+}
+
+// skipComments returns the data without leading spaces, YAML comments and document markers.
+func skipComments(data []byte) []byte {
+	for {
+		data = bytes.TrimSpace(data)
+		if len(data) == 0 {
+			return nil
+		}
+		line, rest, _ := bytes.Cut(data, []byte("\n"))
+		content, _, _ := bytes.Cut(line, []byte("#"))
+		switch string(bytes.TrimSpace(content)) {
+		case "", "---", "...":
+		default:
+			return data
+		}
+		data = rest
 	}
 }
