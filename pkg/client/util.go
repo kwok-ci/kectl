@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kwok-ci/kectl/pkg/scheme"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -53,16 +54,7 @@ func prefixFromGR(gr schema.GroupResource) (string, error) {
 		return gr.Group + "/" + gr.Resource, nil
 	}
 
-	if gr.Group == "" {
-		return gr.Resource, nil
-	}
-
-	if !strings.Contains(gr.Group, ".") {
-		return gr.Resource, nil
-	}
-
-	// TODO: This can cause errors if custom resources use this group.
-	if strings.HasSuffix(gr.Group, ".k8s.io") {
+	if !scheme.IsCustomGroup(gr.Group) {
 		return gr.Resource, nil
 	}
 
