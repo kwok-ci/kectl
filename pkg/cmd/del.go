@@ -82,6 +82,10 @@ func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpol
 		targetNamespace = flags.Namespace
 		if len(args) >= 2 {
 			targetName = args[1]
+			// An empty name would select every object instead of one.
+			if targetName == "" {
+				return fmt.Errorf("resource name must not be empty")
+			}
 		}
 
 		if correctGr, namespaced, found := wellknown.CorrectGroupResource(gr); found {
