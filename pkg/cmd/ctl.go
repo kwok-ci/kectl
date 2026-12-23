@@ -77,6 +77,7 @@ func NewCtlCommand() *cobra.Command {
 		newCtlGetCommand(),
 		newCtlDelCommand(),
 		newCtlPutCommand(),
+		newCtlPatchCommand(),
 
 		newCtlSnapshotCommand(),
 	)

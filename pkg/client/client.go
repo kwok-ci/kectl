@@ -18,6 +18,7 @@ package client
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/scheme"
@@ -53,6 +54,9 @@ func NewClient(cli *clientv3.Client) Client {
 	}
 }
 
+// ErrConflict means that the target has been modified in the meantime.
+var ErrConflict = errors.New("the object has been modified")
+
 // Op is the option for the operation.
 type Op struct {
 	gr        schema.GroupResource
@@ -62,6 +66,7 @@ type Op struct {
 	pageLimit int64
 	keysOnly  bool
 	revision  int64
+	modRev    *int64
 }
 
 // OpOption is the option for the operation.
@@ -110,6 +115,14 @@ func WithRevision(revision int64) OpOption {
 	}
 }
 
+// WithModRevision only puts the target if it was last modified at the revision,
+// otherwise the put fails with ErrConflict.
+func WithModRevision(revision int64) OpOption {
+	return func(o *Op) {
+		o.modRev = &revision
+	}
+}
+
 func opOption(opts []OpOption) Op {
 	var opt Op
 	for _, o := range opts {
@@ -123,6 +136,8 @@ type KeyValue struct {
 	Key       []byte
 	Value     []byte
 	PrevValue []byte
+	// ModRevision is the revision of the last modification, it is only set by Get.
+	ModRevision int64
 }
 
 // PrefixFromGR returns the prefix of the given GroupResource.

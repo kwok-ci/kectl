@@ -31,7 +31,7 @@ type fakeStore map[string]string
 
 // newFakeClient creates a client on top of the store.
 func newFakeClient(store fakeStore) client.Client {
-	return client.NewClient(&clientv3.Client{KV: &fakeKV{store: store}})
+	return client.NewClient(&clientv3.Client{KV: &fakeKV{store: store, rev: 1, modRevs: map[string]int64{}}})
 }
 
 // keys returns the sorted keys.
@@ -47,6 +47,9 @@ func (s fakeStore) keys() []string {
 type fakeKV struct {
 	clientv3.KV
 	store fakeStore
+	// rev is the current revision, modRevs the one each key was last put at.
+	rev     int64
+	modRevs map[string]int64
 }
 
 func (c *fakeKV) match(op clientv3.Op) []*mvccpb.KeyValue {
@@ -54,7 +57,7 @@ func (c *fakeKV) match(op clientv3.Op) []*mvccpb.KeyValue {
 	var kvs []*mvccpb.KeyValue
 	for _, k := range c.store.keys() {
 		if k == key || (end != "" && k >= key && k < end) {
-			kvs = append(kvs, &mvccpb.KeyValue{Key: []byte(k), Value: []byte(c.store[k])})
+			kvs = append(kvs, &mvccpb.KeyValue{Key: []byte(k), Value: []byte(c.store[k]), ModRevision: c.modRevs[k]})
 		}
 	}
 	return kvs
@@ -62,12 +65,14 @@ func (c *fakeKV) match(op clientv3.Op) []*mvccpb.KeyValue {
 
 func (c *fakeKV) Get(_ context.Context, key string, opts ...clientv3.OpOption) (*clientv3.GetResponse, error) {
 	return &clientv3.GetResponse{
-		Header: &etcdserverpb.ResponseHeader{Revision: 1},
+		Header: &etcdserverpb.ResponseHeader{Revision: c.rev},
 		Kvs:    c.match(clientv3.OpGet(key, opts...)),
 	}, nil
 }
 
 func (c *fakeKV) Put(_ context.Context, key, value string, _ ...clientv3.OpOption) (*clientv3.PutResponse, error) {
+	c.rev++
+	c.modRevs[key] = c.rev
 	c.store[key] = value
 	return &clientv3.PutResponse{}, nil
 }
@@ -78,4 +83,45 @@ func (c *fakeKV) Delete(_ context.Context, key string, opts ...clientv3.OpOption
 		delete(c.store, string(kv.Key))
 	}
 	return &clientv3.DeleteResponse{PrevKvs: kvs}, nil
+}
+
+func (c *fakeKV) Txn(ctx context.Context) clientv3.Txn {
+	return &fakeTxn{ctx: ctx, kv: c}
+}
+
+// fakeTxn supports puts that depend on the revision of keys.
+type fakeTxn struct {
+	clientv3.Txn
+	ctx  context.Context
+	kv   *fakeKV
+	cmps []clientv3.Cmp
+	ops  []clientv3.Op
+}
+
+func (t *fakeTxn) If(cmps ...clientv3.Cmp) clientv3.Txn {
+	t.cmps = cmps
+	return t
+}
+
+func (t *fakeTxn) Then(ops ...clientv3.Op) clientv3.Txn {
+	t.ops = ops
+	return t
+}
+
+func (t *fakeTxn) Commit() (*clientv3.TxnResponse, error) {
+	for _, cmp := range t.cmps {
+		if cmp.GetCompare().GetModRevision() != t.kv.modRevs[string(cmp.KeyBytes())] {
+			return &clientv3.TxnResponse{}, nil
+		}
+	}
+	resp := &clientv3.TxnResponse{Succeeded: true}
+	for _, op := range t.ops {
+		if _, err := t.kv.Put(t.ctx, string(op.KeyBytes()), string(op.ValueBytes())); err != nil {
+			return nil, err
+		}
+		resp.Responses = append(resp.Responses, &etcdserverpb.ResponseOp{
+			Response: &etcdserverpb.ResponseOp_ResponsePut{ResponsePut: &etcdserverpb.PutResponse{}},
+		})
+	}
+	return resp, nil
 }

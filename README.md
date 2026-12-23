@@ -43,7 +43,11 @@ kectl get services -n default kubernetes -o yaml | sed 's/creationTimestamp: .*/
 kubectl get services -n default kubernetes
 ```
 
-> Maybe patch subcommands can be added in the future
+### Patch data
+
+``` bash
+kectl patch services -n default kubernetes --type merge -p '{"metadata":{"creationTimestamp":"2006-01-02T15:04:05Z"}}'
+```
 
 ### Delete data
 
