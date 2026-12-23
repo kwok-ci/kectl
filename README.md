@@ -54,3 +54,9 @@ kectl patch services -n default kubernetes --type merge -p '{"metadata":{"creati
 ``` bash
 kectl delete services -n default kubernetes
 ```
+
+Delete everything under the prefix, which is the whole cluster by default
+
+``` bash
+kectl delete --all
+```

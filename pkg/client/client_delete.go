@@ -18,12 +18,18 @@ package client
 
 import (
 	"context"
+	"fmt"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
 func (c *client) Delete(ctx context.Context, prefix string, opOpts ...OpOption) error {
 	opt := opOption(opOpts)
+	// This would select every key of etcd.
+	if prefix == "" && opt.gr.Empty() {
+		return fmt.Errorf("prefix is required")
+	}
+
 	path, single, err := getPrefix(prefix, opt.gr, opt.name, opt.namespace)
 	if err != nil {
 		return err

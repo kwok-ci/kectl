@@ -33,6 +33,7 @@ type delFlagpole struct {
 	Output       string
 	Prefix       string
 	AllNamespace bool
+	All          bool
 }
 
 func newCtlDelCommand() *cobra.Command {
@@ -61,11 +62,22 @@ func newCtlDelCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&flags.Namespace, "namespace", "n", "", "namespace of resource")
 	cmd.Flags().StringVar(&flags.Prefix, "prefix", "/registry", "prefix to prepend to the resource")
 	cmd.Flags().BoolVarP(&flags.AllNamespace, "all-namespace", "A", false, "all namespace")
+	cmd.Flags().BoolVar(&flags.All, "all", false, "delete everything under the prefix, required if no resource is given")
 
 	return cmd
 }
 
 func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpole, args []string) error {
+	if len(args) == 0 {
+		// Without a resource the namespace can not be honored, so do not delete the other ones instead.
+		if flags.Namespace != "" {
+			return fmt.Errorf("a resource is required to delete from the namespace %q", flags.Namespace)
+		}
+		if !flags.All {
+			return fmt.Errorf("a resource is required, use --all to delete everything under %q", flags.Prefix)
+		}
+	}
+
 	var targetGr schema.GroupResource
 	var targetName string
 	var targetNamespace string
@@ -84,6 +96,10 @@ func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpol
 		if err != nil {
 			return err
 		}
+	}
+
+	if flags.All && targetName != "" {
+		return fmt.Errorf("a resource name can not be used together with --all")
 	}
 
 	opOpts := []client.OpOption{
