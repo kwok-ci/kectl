@@ -56,7 +56,24 @@ kectl get services -n default kubernetes -o yaml | sed 's/creationTimestamp: .*/
 kubectl get services -n default kubernetes
 ```
 
-> Maybe patch subcommands can be added in the future
+### Patch data
+
+``` bash
+# strategic merge patch, the default for built-in resources
+kectl patch deployments -n default web -p '{"spec":{"template":{"spec":{"containers":[{"name":"web","image":"nginx"}]}}}}'
+# JSON merge patch, the default for custom resources
+kectl patch services -n default kubernetes --type merge -p '{"metadata":{"creationTimestamp":"2006-01-02T15:04:05Z"}}'
+# JSON patch
+kectl patch services -n default kubernetes --type json -p '[{"op":"remove","path":"/metadata/labels/component"}]'
+# from a file, in JSON or YAML
+kectl patch services -n default kubernetes --patch-file patch.yaml
+```
+
+### Validation of custom resources
+
+`put` and `patch` validate custom resources against the schema and the CEL rules of their CustomResourceDefinition,
+and refuse unknown fields. Rules that compare with the previous object (`oldSelf`) are not checked,
+so that immutable data can still be modified. Use `--validate=false` to store an object anyway.
 
 ### Delete data
 

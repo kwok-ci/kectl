@@ -32,7 +32,7 @@ type Store map[string]string
 
 // NewClient creates a client on top of the store.
 func NewClient(store Store) client.Client {
-	return client.NewClient(&clientv3.Client{KV: &kv{store: store}})
+	return client.NewClient(&clientv3.Client{KV: &kv{store: store, rev: 1, modRevs: map[string]int64{}}})
 }
 
 // Keys returns the sorted keys.
@@ -48,6 +48,9 @@ func (s Store) Keys() []string {
 type kv struct {
 	clientv3.KV
 	store Store
+	// rev is the current revision, modRevs the one each key was last put at.
+	rev     int64
+	modRevs map[string]int64
 }
 
 func (c *kv) match(op clientv3.Op) []*mvccpb.KeyValue {
@@ -55,7 +58,7 @@ func (c *kv) match(op clientv3.Op) []*mvccpb.KeyValue {
 	var kvs []*mvccpb.KeyValue
 	for _, k := range c.store.Keys() {
 		if k == key || (end != "" && k >= key && k < end) {
-			kvs = append(kvs, &mvccpb.KeyValue{Key: []byte(k), Value: []byte(c.store[k])})
+			kvs = append(kvs, &mvccpb.KeyValue{Key: []byte(k), Value: []byte(c.store[k]), ModRevision: c.modRevs[k]})
 		}
 	}
 	return kvs
@@ -63,12 +66,14 @@ func (c *kv) match(op clientv3.Op) []*mvccpb.KeyValue {
 
 func (c *kv) Get(_ context.Context, key string, opts ...clientv3.OpOption) (*clientv3.GetResponse, error) {
 	return &clientv3.GetResponse{
-		Header: &etcdserverpb.ResponseHeader{Revision: 1},
+		Header: &etcdserverpb.ResponseHeader{Revision: c.rev},
 		Kvs:    c.match(clientv3.OpGet(key, opts...)),
 	}, nil
 }
 
 func (c *kv) Put(_ context.Context, key, value string, _ ...clientv3.OpOption) (*clientv3.PutResponse, error) {
+	c.rev++
+	c.modRevs[key] = c.rev
 	c.store[key] = value
 	return &clientv3.PutResponse{}, nil
 }
@@ -79,4 +84,45 @@ func (c *kv) Delete(_ context.Context, key string, opts ...clientv3.OpOption) (*
 		delete(c.store, string(kv.Key))
 	}
 	return &clientv3.DeleteResponse{PrevKvs: kvs}, nil
+}
+
+func (c *kv) Txn(ctx context.Context) clientv3.Txn {
+	return &txn{ctx: ctx, kv: c}
+}
+
+// txn supports puts that depend on the revision of keys.
+type txn struct {
+	clientv3.Txn
+	ctx  context.Context
+	kv   *kv
+	cmps []clientv3.Cmp
+	ops  []clientv3.Op
+}
+
+func (t *txn) If(cmps ...clientv3.Cmp) clientv3.Txn {
+	t.cmps = cmps
+	return t
+}
+
+func (t *txn) Then(ops ...clientv3.Op) clientv3.Txn {
+	t.ops = ops
+	return t
+}
+
+func (t *txn) Commit() (*clientv3.TxnResponse, error) {
+	for _, cmp := range t.cmps {
+		if cmp.GetCompare().GetModRevision() != t.kv.modRevs[string(cmp.KeyBytes())] {
+			return &clientv3.TxnResponse{}, nil
+		}
+	}
+	resp := &clientv3.TxnResponse{Succeeded: true}
+	for _, op := range t.ops {
+		if _, err := t.kv.Put(t.ctx, string(op.KeyBytes()), string(op.ValueBytes())); err != nil {
+			return nil, err
+		}
+		resp.Responses = append(resp.Responses, &etcdserverpb.ResponseOp{
+			Response: &etcdserverpb.ResponseOp_ResponsePut{ResponsePut: &etcdserverpb.PutResponse{}},
+		})
+	}
+	return resp, nil
 }

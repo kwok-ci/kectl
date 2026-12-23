@@ -29,17 +29,16 @@ import (
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/customresource"
 	"github.com/kwok-ci/kectl/pkg/encoding"
+	"github.com/kwok-ci/kectl/pkg/patch"
 	"github.com/kwok-ci/kectl/pkg/scheme"
 	"github.com/kwok-ci/kectl/pkg/snapshot/handle"
 	"github.com/kwok-ci/kectl/pkg/utils/heap"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
-	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
-	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/utils/clock"
 )
 
@@ -361,54 +360,17 @@ func (l *Loader) putData(ctx context.Context, gvr schema.GroupVersionResource, o
 	return nil
 }
 
-// mergePatch returns the JSON of the object with the patch applied.
-func (l *Loader) mergePatch(obj *unstructured.Unstructured, patchData []byte) ([]byte, error) {
-	sobj, err := l.Scheme.New(obj.GroupVersionKind())
-	if runtime.IsNotRegisteredError(err) {
-		// There is no strategy for the kinds without a Go type, such as custom resources.
-		original, err := obj.MarshalJSON()
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal resource: %w", err)
-		}
-		data, err := jsonpatch.MergePatch(original, patchData)
-		if err != nil {
-			return nil, fmt.Errorf("failed to merge patch: %w", err)
-		}
-		return data, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to new gvk: %w", err)
-	}
-	statusPatchMeta, err := strategicpatch.NewPatchMetaFromStruct(sobj)
-	if err != nil {
-		return nil, fmt.Errorf("failed to lookup patch meta: %w", err)
-	}
-
-	m := map[string]any{}
-	err = json.Unmarshal(patchData, &m)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal patch data: %w", err)
-	}
-
-	dataMap, err := strategicpatch.StrategicMergeMapPatchUsingLookupPatchMeta(obj.Object, m, statusPatchMeta)
-	if err != nil {
-		return nil, fmt.Errorf("failed to merge patch: %w", err)
-	}
-
-	data, err := json.Marshal(dataMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal patch data: %w", err)
-	}
-	return data, nil
-}
-
 func (l *Loader) patchData(ctx context.Context, gvr schema.GroupVersionResource, obj *unstructured.Unstructured, patchData []byte) error {
 	mediaType, err := encoding.MediaTypeFromGVR(l.Codecs, gvr)
 	if err != nil {
 		return fmt.Errorf("failed to get media type: %w", err)
 	}
 
-	data, err := l.mergePatch(obj, patchData)
+	original, err := obj.MarshalJSON()
+	if err != nil {
+		return fmt.Errorf("failed to marshal resource: %w", err)
+	}
+	data, err := patch.Apply(l.Scheme, "", obj.GroupVersionKind(), original, patchData)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	"go.etcd.io/etcd/api/v3/mvccpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -42,18 +43,18 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
-	resp, err := c.client.Put(ctx, path, string(value), opts...)
+	prevKv, err := c.put(ctx, path, string(value), opt.modRev, opts)
 	if err != nil {
 		return err
 	}
 
 	if opt.response != nil {
 		var r *KeyValue
-		if resp.PrevKv != nil {
+		if prevKv != nil {
 			r = &KeyValue{
-				Key:       resp.PrevKv.Key,
+				Key:       prevKv.Key,
 				Value:     value,
-				PrevValue: resp.PrevKv.Value,
+				PrevValue: prevKv.Value,
 			}
 		} else {
 			r = &KeyValue{
@@ -67,4 +68,27 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 		}
 	}
 	return nil
+}
+
+// put returns the previous value, if it is asked for by the options.
+func (c *client) put(ctx context.Context, path, value string, modRev *int64, opts []clientv3.OpOption) (*mvccpb.KeyValue, error) {
+	if modRev == nil {
+		resp, err := c.client.Put(ctx, path, value, opts...)
+		if err != nil {
+			return nil, err
+		}
+		return resp.PrevKv, nil
+	}
+
+	resp, err := c.client.Txn(ctx).
+		If(clientv3.Compare(clientv3.ModRevision(path), "=", *modRev)).
+		Then(clientv3.OpPut(path, value, opts...)).
+		Commit()
+	if err != nil {
+		return nil, err
+	}
+	if !resp.Succeeded {
+		return nil, ErrConflict
+	}
+	return resp.Responses[0].GetResponsePut().PrevKv, nil
 }
