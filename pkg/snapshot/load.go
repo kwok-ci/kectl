@@ -98,6 +98,9 @@ func (l *Loader) Load(ctx context.Context, decoder *yaml.Decoder) error {
 			if errors.Is(err, io.EOF) {
 				break
 			}
+			if _, ok := errors.AsType[*yaml.ReadError](err); ok {
+				return err
+			}
 			slog.Warn("failed to decode object",
 				"err", err,
 			)
@@ -129,10 +132,16 @@ func (l *Loader) Replay(ctx context.Context, decoder *yaml.Decoder) error {
 	h := heap.NewHeap[time.Duration, *handle.ResourcePatch]()
 
 	var dur time.Duration
+	var readErr error
 	for ctx.Err() == nil {
 		obj, err := decoder.DecodeUnstructured()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				break
+			}
+			if _, ok := errors.AsType[*yaml.ReadError](err); ok {
+				// Replay what could be read before failing.
+				readErr = err
 				break
 			}
 			slog.Warn("failed to decode object",
@@ -172,7 +181,7 @@ func (l *Loader) Replay(ctx context.Context, decoder *yaml.Decoder) error {
 		l.handleResourcePatch(ctx, rp, &dur)
 	}
 
-	return nil
+	return readErr
 }
 
 func (l *Loader) handleResourcePatch(ctx context.Context, resourcePatch *handle.ResourcePatch, dur *time.Duration) {

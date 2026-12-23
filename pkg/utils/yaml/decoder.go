@@ -18,6 +18,7 @@ package yaml
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 
@@ -42,8 +43,35 @@ func (d *Decoder) WithErrorHandler(handler func(error) error) *Decoder {
 // NewDecoder returns a new YAML decoder.
 func NewDecoder(r io.Reader) *Decoder {
 	return &Decoder{
-		decoder: yaml.NewYAMLToJSONDecoder(r),
+		decoder: yaml.NewYAMLToJSONDecoder(&errorReader{r: r}),
 	}
+}
+
+// ReadError is a failure to read the input.
+// Unlike a malformed document it cannot be skipped, as decoding again fails the same way.
+type ReadError struct {
+	Err error
+}
+
+func (e *ReadError) Error() string {
+	return fmt.Sprintf("failed to read: %v", e.Err)
+}
+
+func (e *ReadError) Unwrap() error {
+	return e.Err
+}
+
+// errorReader marks the errors of the underlying reader as ReadError.
+type errorReader struct {
+	r io.Reader
+}
+
+func (r *errorReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = &ReadError{Err: err}
+	}
+	return n, err
 }
 
 // Decode decodes YAML into an object.
