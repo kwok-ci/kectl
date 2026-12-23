@@ -18,9 +18,9 @@ package client
 
 import (
 	"context"
-	"strings"
 
 	"github.com/kwok-ci/kectl/pkg/encoding"
+	"github.com/kwok-ci/kectl/pkg/scheme"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -137,12 +137,8 @@ func PrefixFromGR(gr schema.GroupResource) (prefix string, err error) {
 
 	if _, ok := specialDefaultMediaTypes[gr.Group]; ok {
 		groupPrefix = true
-	} else if !strings.Contains(gr.Group, ".") || strings.HasSuffix(gr.Group, ".k8s.io") {
-		// custom resources
-		groupPrefix = false
 	} else {
-		// builtin resource
-		groupPrefix = true
+		groupPrefix = scheme.IsCustomGroup(gr.Group)
 	}
 
 	if prefix, ok := specialDefaultResourcePrefixes[gr]; ok {
@@ -164,7 +160,7 @@ func MediaTypeFromGR(gr schema.GroupResource) (mediaType string, err error) {
 		return mediaType, nil
 	}
 
-	if !strings.Contains(gr.Group, ".") || strings.HasSuffix(gr.Group, ".k8s.io") {
+	if !scheme.IsCustomGroup(gr.Group) {
 		return encoding.StorageBinaryMediaType, nil
 	}
 
