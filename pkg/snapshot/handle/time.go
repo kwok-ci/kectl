@@ -19,7 +19,6 @@ package handle
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -108,7 +107,9 @@ func (r *readHook) Read(data []byte) (int, error) {
 		return r.buf.Read(data)
 	}
 	line, err := r.r.ReadSlice('\n')
-	if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+	// The last line may not end with a newline, in which case it comes along with the error.
+	// The next read returns the error again.
+	if len(line) == 0 && err != nil {
 		return 0, err
 	}
 	d := r.hook(line)
