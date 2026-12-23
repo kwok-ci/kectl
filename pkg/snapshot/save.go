@@ -19,10 +19,12 @@ package snapshot
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/encoding"
+	"github.com/kwok-ci/kectl/pkg/scheme"
 	"github.com/kwok-ci/kectl/pkg/snapshot/handle"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
@@ -121,6 +123,18 @@ func (s *Saver) Save(ctx context.Context, encoder *yaml.Encoder) error {
 	return nil
 }
 
+// gvrFromKey returns the resource of the kind stored in the key.
+func gvrFromKey(prefix string, key []byte, gvk schema.GroupVersionKind) schema.GroupVersionResource {
+	if scheme.IsCustomGroup(gvk.Group) {
+		// The plural of a custom resource is up to its definition, but it is always part of the key.
+		rest, ok := strings.CutPrefix(string(key), strings.TrimSuffix(prefix, "/")+"/"+gvk.Group+"/")
+		if resource, _, found := strings.Cut(rest, "/"); ok && found {
+			return gvk.GroupVersion().WithResource(resource)
+		}
+	}
+	return gvrFromGVK(gvk)
+}
+
 // gvrFromGVK returns the resource the kind is stored under.
 func gvrFromGVK(gvk schema.GroupVersionKind) schema.GroupVersionResource {
 	gr, _, ok := wellknown.CorrectGroupResource(schema.GroupResource{
@@ -160,7 +174,7 @@ func (s *Saver) buildResourcePatch(kv *client.KeyValue) (*handle.ResourcePatch, 
 
 	gvk := obj.GroupVersionKind()
 
-	gvr := gvrFromGVK(gvk)
+	gvr := gvrFromKey(s.Prefix, kv.Key, gvk)
 
 	rp := handle.ResourcePatch{}
 	rp.TypeMeta = handle.ResourcePatchType

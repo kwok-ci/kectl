@@ -18,6 +18,7 @@ package snapshot
 
 import (
 	"github.com/kwok-ci/kectl/pkg/scheme"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
@@ -25,12 +26,17 @@ import (
 var patchMetaCache = map[schema.GroupVersionKind]strategicpatch.LookupPatchMeta{}
 
 // PatchMetaFromStruct is a PatchMetaFromStruct implementation that uses strategicpatch.
+// It returns nil for the kinds without a Go type, such as custom resources,
+// which can only be patched with a JSON merge patch.
 func PatchMetaFromStruct(gvk schema.GroupVersionKind) (strategicpatch.LookupPatchMeta, error) {
 	if obj, ok := patchMetaCache[gvk]; ok {
 		return obj, nil
 	}
 
 	obj, err := scheme.Scheme.New(gvk)
+	if runtime.IsNotRegisteredError(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
