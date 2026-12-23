@@ -32,7 +32,7 @@ type Store map[string]string
 
 // NewClient creates a client on top of the store.
 func NewClient(store Store) client.Client {
-	return client.NewClientFromEtcd(&clientv3.Client{KV: &kv{store: store}})
+	return client.NewClient(&clientv3.Client{KV: &kv{store: store}})
 }
 
 // Keys returns the sorted keys.
