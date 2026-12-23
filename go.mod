@@ -13,6 +13,7 @@ require (
 	go.etcd.io/etcd/client/v3 v3.7.5
 	golang.org/x/term v0.49.0
 	k8s.io/api v0.38.0
+	k8s.io/apiextensions-api v0.38.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd

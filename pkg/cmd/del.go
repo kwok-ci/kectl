@@ -22,8 +22,8 @@ import (
 	"os"
 
 	"github.com/kwok-ci/kectl/pkg/client"
+	"github.com/kwok-ci/kectl/pkg/customresource"
 	"github.com/kwok-ci/kectl/pkg/printer"
-	"github.com/kwok-ci/kectl/pkg/wellknown"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -70,16 +70,6 @@ func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpol
 	var targetName string
 	var targetNamespace string
 	if len(args) != 0 {
-		// TODO: Support get information from CRD
-		//       Support short name
-		//       Check for namespaced
-
-		gr := schema.ParseGroupResource(args[0])
-		if gr.Empty() {
-			return fmt.Errorf("invalid resource %q", args[0])
-		}
-		targetGr = gr
-		targetNamespace = flags.Namespace
 		if len(args) >= 2 {
 			targetName = args[1]
 			// An empty name would select every object instead of one.
@@ -88,13 +78,11 @@ func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpol
 			}
 		}
 
-		if correctGr, namespaced, found := wellknown.CorrectGroupResource(gr); found {
-			targetGr = correctGr
-			if !namespaced || flags.AllNamespace {
-				targetNamespace = ""
-			} else if flags.Namespace == "" {
-				targetNamespace = "default"
-			}
+		var err error
+		customResources := customresource.NewCache(etcdclient, flags.Prefix)
+		targetGr, targetNamespace, err = resolveResource(ctx, customResources, args[0], flags.Namespace, flags.AllNamespace)
+		if err != nil {
+			return err
 		}
 	}
 

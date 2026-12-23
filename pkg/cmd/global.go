@@ -113,7 +113,11 @@ func (cc *clientConfig) client() (client.Client, error) {
 		return nil, err
 	}
 
-	return client.NewClient(*cfg)
+	cli, err := clientv3.New(*cfg)
+	if err != nil {
+		return nil, err
+	}
+	return client.NewClient(cli), nil
 }
 
 func newClientCfg(endpoints []string, dialTimeout, keepAliveTime, keepAliveTimeout time.Duration, scfg *secureCfg, acfg *authCfg) (*clientv3.Config, error) {
