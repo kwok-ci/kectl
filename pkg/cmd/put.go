@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
+	"github.com/kwok-ci/kectl/pkg/customresource"
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
@@ -95,27 +96,16 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 	var wantGr *schema.GroupResource
 	var wantName string
 	wantNamespace := flags.Namespace
+	registry := customresource.NewRegistry(etcdclient, flags.Prefix)
 	if len(args) != 0 {
-		// TODO: Support get information from CRD
-		//       Support short name
-		//       Check for namespaced
-
-		gr := schema.ParseGroupResource(args[0])
-		if gr.Empty() {
-			return fmt.Errorf("invalid resource %q", args[0])
+		var gr schema.GroupResource
+		gr, wantNamespace, err = resolveResource(ctx, registry, args[0], flags.Namespace, flags.AllNamespace)
+		if err != nil {
+			return err
 		}
 		wantGr = &gr
 		if len(args) >= 2 {
 			wantName = args[1]
-		}
-
-		if correctGr, namespaced, found := wellknown.CorrectGroupResource(gr); found {
-			wantGr = &correctGr
-			if !namespaced || flags.AllNamespace {
-				wantNamespace = ""
-			} else if flags.Namespace == "" {
-				wantNamespace = "default"
-			}
 		}
 	}
 
@@ -127,22 +117,23 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		return err
 	}
 
-	err = decodeToUnstructured(reader, func(obj *unstructured.Unstructured) error {
+	// put stores the object, custom is nil if it is not a known custom resource.
+	put := func(obj *unstructured.Unstructured, custom *customresource.Resource) error {
 		targetName := obj.GetName()
-		if targetName == "" {
-			// There will be some unnamed hidden resources, which we should also ignore.
-			return nil
+
+		var targetGr schema.GroupResource
+		if custom != nil {
+			targetGr = custom.GroupResource
+		} else {
+			// TODO: Use a safe way to convert GVK to GVR
+			//       Verify that all built-in resources conform to this rule
+			targetGvr, _ := meta.UnsafeGuessKindToResource(obj.GroupVersionKind())
+			targetGr = targetGvr.GroupResource()
 		}
 
-		// TODO: Use a safe way to convert GVK to GVR
-		//       Verify that all built-in resources conform to this rule
-		//       For custom resources try to get information from the CRD
-		targetGvr, _ := meta.UnsafeGuessKindToResource(obj.GroupVersionKind())
-
-		targetGr := targetGvr.GroupResource()
 		targetNamespace := obj.GetNamespace()
 		if targetNamespace == "" {
-			targetNamespace = defaultNamespace(targetGr, flags.Namespace)
+			targetNamespace = defaultNamespace(targetGr, custom, flags.Namespace)
 			if targetNamespace != "" {
 				obj.SetNamespace(targetNamespace)
 			}
@@ -157,10 +148,6 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		}
 
 		if wantName != "" && wantName != targetName {
-			return nil
-		}
-
-		if targetName == "" {
 			return nil
 		}
 
@@ -217,10 +204,46 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		if err != nil {
 			return err
 		}
+
+		if customresource.IsDefinition(obj.GroupVersionKind().GroupKind()) {
+			return registry.Add(data)
+		}
 		return nil
+	}
+
+	// Custom resources whose definition may follow later in the input.
+	var pending []*unstructured.Unstructured
+	err = decodeToUnstructured(reader, func(obj *unstructured.Unstructured) error {
+		if obj.GetName() == "" {
+			// There will be some unnamed hidden resources, which we should also ignore.
+			return nil
+		}
+
+		gk := obj.GroupVersionKind().GroupKind()
+		if !scheme.IsCustomGroup(gk.Group) {
+			return put(obj, nil)
+		}
+		custom, err := registry.FindKind(ctx, gk)
+		if err != nil {
+			return err
+		}
+		if custom == nil {
+			pending = append(pending, obj)
+			return nil
+		}
+		return put(obj, custom)
 	})
 	if err != nil {
 		return err
+	}
+	for _, obj := range pending {
+		custom, err := registry.FindKind(ctx, obj.GroupVersionKind().GroupKind())
+		if err != nil {
+			return err
+		}
+		if err := put(obj, custom); err != nil {
+			return err
+		}
 	}
 
 	if flags.Output == "key" {
@@ -231,11 +254,14 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 
 // defaultNamespace returns the namespace of an object that does not specify one,
 // which is empty for cluster-scoped resources.
-func defaultNamespace(gr schema.GroupResource, namespace string) string {
+func defaultNamespace(gr schema.GroupResource, custom *customresource.Resource, namespace string) string {
 	_, namespaced, found := wellknown.CorrectGroupResource(gr)
+	if custom != nil {
+		namespaced, found = custom.Namespaced, true
+	}
 	switch {
 	case !found:
-		// Whether a custom resource is namespaced is unknown, so rely on what is asked for.
+		// Whether a resource without a definition is namespaced is unknown, so rely on what is asked for.
 		return namespace
 	case !namespaced:
 		return ""

@@ -20,8 +20,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strings"
 
+	"github.com/kwok-ci/kectl/pkg/scheme"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -223,10 +223,8 @@ func PrefixFromGVR(gvr schema.GroupVersionResource) (prefix string, err error) {
 
 	if _, ok := specialDefaultMediaTypes[gvr.Group]; ok {
 		groupPrefix = true
-	} else if !strings.Contains(gvr.Group, ".") || strings.HasSuffix(gvr.Group, ".k8s.io") {
-		groupPrefix = false
 	} else {
-		groupPrefix = true
+		groupPrefix = scheme.IsCustomGroup(gvr.Group)
 	}
 
 	if prefix, ok := specialDefaultResourcePrefixes[gvr.GroupResource()]; ok {
@@ -248,7 +246,7 @@ func MediaTypeFromGVR(codecs serializer.CodecFactory, gvr schema.GroupVersionRes
 		return mediaType, nil
 	}
 
-	if !strings.Contains(gvr.Group, ".") || strings.HasSuffix(gvr.Group, ".k8s.io") {
+	if !scheme.IsCustomGroup(gvr.Group) {
 		if _, err := newCodec(codecs, gvr.GroupVersion(), StorageBinaryMediaType); err == nil {
 			return StorageBinaryMediaType, nil
 		}

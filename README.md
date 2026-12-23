@@ -35,6 +35,19 @@ kectl get leases -n kube-system
 kectl get
 ``` 
 
+### Custom resources
+
+Custom resources are looked up from the CustomResourceDefinitions stored in etcd,
+so the plural, singular, kind and short names all work, with or without the group
+
+``` bash
+kectl get crd
+kectl get stages.kwok.x-k8s.io
+kectl get gateways -n default my-gateway -o yaml
+```
+
+Like for built-in resources, the namespace is `default` unless `-n` or `-A` is given.
+
 ### Modify immutable data
 
 ``` bash
