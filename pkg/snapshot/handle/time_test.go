@@ -17,7 +17,9 @@ limitations under the License.
 package handle
 
 import (
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,6 +99,37 @@ func TestRevertTimeFromRelative(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := string(RevertTimeFromRelative(tt.args.baseTime, []byte(tt.args.data))); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("RevertTimeFromRelative() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadHook(t *testing.T) {
+	baseTime := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{name: "empty"},
+		{name: "with a final newline", data: "a: 1\nb: 2\n", want: "a: 1\nb: 2\n"},
+		{name: "without a final newline", data: "a: 1\nb: 2", want: "a: 1\nb: 2"},
+		{
+			name: "time in the last line without a final newline",
+			data: "a: 1\nb: $(time-offset-nanosecond 0)",
+			want: "a: 1\nb: 2021-01-01T00:00:00.000000Z",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewReadHook(strings.NewReader(tt.data), func(b []byte) []byte {
+				return RevertTimeFromRelative(baseTime, b)
+			})
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("read %q, want %q", got, tt.want)
 			}
 		})
 	}
