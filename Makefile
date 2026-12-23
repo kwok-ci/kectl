@@ -14,7 +14,7 @@ pkg/scheme/scheme.go: ./hack/gen_scheme.sh go.mod
 	./hack/gen_scheme.sh > ./pkg/scheme/scheme.go
 
 pkg/old/api:
-	./hack/clone_old_apis.sh 36
+	./hack/clone_old_apis.sh 38
 
 pkg/old/scheme/scheme.go: ./hack/gen_old_scheme.sh pkg/old/apis go.mod
 	-rm ./pkg/old/scheme/scheme.go
@@ -22,7 +22,7 @@ pkg/old/scheme/scheme.go: ./hack/gen_old_scheme.sh pkg/old/apis go.mod
 
 pkg/wellknown/resources.go: ./hack/gen_wellknown_resources go.mod
 	-kwokctl delete cluster --name kectl-wellknown
-	KWOK_KUBE_VERSION=1.35.0 kwokctl create cluster --name kectl-wellknown \
+	KWOK_KUBE_VERSION=1.38.0 kwokctl create cluster --name kectl-wellknown \
 		--kube-apiserver-insecure-port 8080 \
 		--runtime binary \
 		--disable-kube-controller-manager \

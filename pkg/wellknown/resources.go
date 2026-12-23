@@ -175,6 +175,22 @@ var resources = []resource{
 	},
 	{
 		Names: []string{
+			"mutatingadmissionpolicies",
+			"mutatingadmissionpolicy",
+		},
+		Namespaced: false,
+		Group:      "admissionregistration.k8s.io",
+	},
+	{
+		Names: []string{
+			"mutatingadmissionpolicybindings",
+			"mutatingadmissionpolicybinding",
+		},
+		Namespaced: false,
+		Group:      "admissionregistration.k8s.io",
+	},
+	{
+		Names: []string{
 			"mutatingwebhookconfigurations",
 			"mutatingwebhookconfiguration",
 		},
@@ -352,6 +368,22 @@ var resources = []resource{
 	},
 	{
 		Names: []string{
+			"clustertrustbundles",
+			"clustertrustbundle",
+		},
+		Namespaced: false,
+		Group:      "certificates.k8s.io",
+	},
+	{
+		Names: []string{
+			"podcertificaterequests",
+			"podcertificaterequest",
+		},
+		Namespaced: true,
+		Group:      "certificates.k8s.io",
+	},
+	{
+		Names: []string{
 			"leases",
 			"lease",
 		},
@@ -493,6 +525,14 @@ var resources = []resource{
 	},
 	{
 		Names: []string{
+			"devicetaintrules",
+			"devicetaintrule",
+		},
+		Namespaced: false,
+		Group:      "resource.k8s.io",
+	},
+	{
+		Names: []string{
 			"resourceclaims",
 			"resourceclaim",
 		},
@@ -573,5 +613,13 @@ var resources = []resource{
 		},
 		Namespaced: false,
 		Group:      "storage.k8s.io",
+	},
+	{
+		Names: []string{
+			"storageversionmigrations",
+			"storageversionmigration",
+		},
+		Namespaced: false,
+		Group:      "storagemigration.k8s.io",
 	},
 }
