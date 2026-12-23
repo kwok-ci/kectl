@@ -49,15 +49,16 @@ func TestLoadReadError(t *testing.T) {
 	replay := func(l *Loader, d *yaml.Decoder) error { return l.Replay(t.Context(), d) }
 
 	for _, tt := range []struct {
-		name string
-		run  func(*Loader, *yaml.Decoder) error
-		data string
-		err  error
-		puts int
+		name     string
+		run      func(*Loader, *yaml.Decoder) error
+		data     string
+		err      error
+		puts     int
+		failures int
 	}{
-		{name: "load skips a malformed document", run: load, data: object + malformed + object, puts: 2},
+		{name: "load skips a malformed document", run: load, data: object + malformed + object, puts: 2, failures: 1},
 		{name: "load fails on a read error", run: load, data: object + "kind:", err: io.ErrUnexpectedEOF, puts: 1},
-		{name: "replay skips a malformed document", run: replay, data: patch + malformed + patch, puts: 2},
+		{name: "replay skips a malformed document", run: replay, data: patch + malformed + patch, puts: 2, failures: 1},
 		{name: "replay applies what was read before a read error", run: replay, data: patch + "kind:", err: io.ErrUnexpectedEOF, puts: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +76,9 @@ func TestLoadReadError(t *testing.T) {
 			}
 			if c.puts != tt.puts {
 				t.Errorf("puts = %d, want %d", c.puts, tt.puts)
+			}
+			if got := loader.Failures(); got != tt.failures {
+				t.Errorf("failures = %d, want %d", got, tt.failures)
 			}
 		})
 	}

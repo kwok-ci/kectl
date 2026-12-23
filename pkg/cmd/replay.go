@@ -18,6 +18,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -105,7 +106,7 @@ func replayCommand(ctx context.Context, etcdclient client.Client, flags *replayF
 	}
 
 	if flags.Snapshot {
-		return nil
+		return failuresError(loader)
 	}
 
 	if isTerminal() {
@@ -117,5 +118,13 @@ func replayCommand(ctx context.Context, etcdclient client.Client, flags *replayF
 		return err
 	}
 
+	return failuresError(loader)
+}
+
+// failuresError returns an error if not everything was replayed.
+func failuresError(loader *snapshot.Loader) error {
+	if n := loader.Failures(); n != 0 {
+		return fmt.Errorf("the replay is incomplete, %d objects or changes failed, see the warnings above", n)
+	}
 	return nil
 }
