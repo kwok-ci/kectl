@@ -18,25 +18,21 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/customresource"
-	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/patch"
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
 	"github.com/kwok-ci/kectl/pkg/utils/yaml"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
-
-// maxPatchAttempts is how often a patch is tried if the object is changed at the same time.
-const maxPatchAttempts = 5
 
 var patchTypes = map[string]types.PatchType{
 	"":          "",
@@ -112,84 +108,33 @@ func patchCommand(ctx context.Context, etcdclient client.Client, flags *patchFla
 	if err != nil {
 		return err
 	}
-	target := []client.OpOption{
-		client.WithName(name, namespace),
-		client.WithGR(gr),
+
+	return newStore(etcdclient, registry, p, flags.Prefix, flags.Validate).update(ctx, gr, name, namespace, func(old *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+		if old == nil {
+			return nil, errNotFound
+		}
+		original, err := old.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		return applyPatch(patchType, old.GroupVersionKind(), original, patchData)
+	})
+}
+
+func applyPatch(patchType types.PatchType, gvk schema.GroupVersionKind, original, patchData []byte) (*unstructured.Unstructured, error) {
+	modified, err := patch.Apply(scheme.Scheme, patchType, gvk, original, patchData)
+	if err != nil {
+		return nil, err
 	}
-
-	patchOnce := func() error {
-		var stored *client.KeyValue
-		_, err := etcdclient.Get(ctx, flags.Prefix, append(target[:len(target):len(target)],
-			client.WithResponse(func(kv *client.KeyValue) error {
-				stored = kv
-				return nil
-			}),
-		)...)
-		if err != nil {
-			return err
-		}
-		if stored == nil {
-			return fmt.Errorf("resource not found")
-		}
-
-		mediaType, err := encoding.DetectMediaType(stored.Value)
-		if err != nil {
-			return err
-		}
-		_, original, err := encoding.Convert(scheme.Codecs, mediaType, encoding.JSONMediaType, stored.Value)
-		if err != nil {
-			return err
-		}
-		old := &unstructured.Unstructured{}
-		if err := old.UnmarshalJSON(original); err != nil {
-			return err
-		}
-
-		modified, err := patch.Apply(scheme.Scheme, patchType, old.GroupVersionKind(), original, patchData)
-		if err != nil {
-			return err
-		}
-		obj := &unstructured.Unstructured{}
-		if err := obj.UnmarshalJSON(modified); err != nil {
-			return fmt.Errorf("the patched object is invalid: %w", err)
-		}
-		// These are part of the key or decide how the object is stored.
-		if obj.GroupVersionKind() != old.GroupVersionKind() ||
-			obj.GetName() != old.GetName() ||
-			obj.GetNamespace() != old.GetNamespace() {
-			return fmt.Errorf("the apiVersion, kind, name and namespace can not be patched")
-		}
-
-		if flags.Validate {
-			var custom *customresource.Resource
-			if gk := obj.GroupVersionKind().GroupKind(); scheme.IsCustomGroup(gk.Group) {
-				custom, err = registry.FindKind(ctx, gk)
-				if err != nil {
-					return err
-				}
-			}
-			if err := newCustomResourceValidator().validate(ctx, custom, obj, old); err != nil {
-				return err
-			}
-		}
-
-		data, err := encodeForStorage(obj, mediaType)
-		if err != nil {
-			return err
-		}
-		return etcdclient.Put(ctx, flags.Prefix, data, append(target[:len(target):len(target)],
-			client.WithModRevision(stored.ModRevision),
-			client.WithResponse(p.Print),
-		)...)
+	obj := &unstructured.Unstructured{}
+	if err := obj.UnmarshalJSON(modified); err != nil {
+		return nil, fmt.Errorf("the patched object is invalid: %w", err)
 	}
-
-	for range maxPatchAttempts {
-		err = patchOnce()
-		if !errors.Is(err, client.ErrConflict) {
-			break
-		}
+	// The object has to stay decodable as what it is stored as.
+	if obj.GroupVersionKind() != gvk {
+		return nil, fmt.Errorf("the apiVersion and kind can not be patched")
 	}
-	return err
+	return obj, nil
 }
 
 // readPatch returns the JSON of the patch.

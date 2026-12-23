@@ -54,7 +54,7 @@ func TestPatchCustomResource(t *testing.T) {
 		{name: "json", flags: patchFlagpole{Type: "json", Patch: `[{"op":"replace","path":"/size","value":2}]`}, want: int64(2)},
 		{name: "strategic", flags: patchFlagpole{Type: "strategic", Patch: `{"size":2}`}, want: int64(1), wantErr: "not supported"},
 		{name: "invalid", flags: patchFlagpole{Patch: `{"size":"x"}`}, want: int64(1), wantErr: "--validate=false"},
-		{name: "rename", flags: patchFlagpole{Patch: `{"metadata":{"name":"b"}}`}, want: int64(1), wantErr: "can not be patched"},
+		{name: "rename", flags: patchFlagpole{Patch: `{"metadata":{"name":"b"}}`}, want: int64(1), wantErr: "can not be changed"},
 		{name: "empty", want: int64(1), wantErr: "must not be empty"},
 		{name: "missing", object: "b", flags: patchFlagpole{Patch: `{"size":2}`}, want: int64(1), wantErr: "not found"},
 	} {

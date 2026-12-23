@@ -31,11 +31,9 @@ import (
 	"github.com/kwok-ci/kectl/pkg/wellknown"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -123,24 +121,13 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 	// put stores the object, custom is nil if it is not a known custom resource.
 	put := func(obj *unstructured.Unstructured, custom *customresource.Resource) error {
 		targetName := obj.GetName()
-
-		var targetGr schema.GroupResource
-		if custom != nil {
-			targetGr = custom.GroupResource
-		} else {
-			// TODO: Use a safe way to convert GVK to GVR
-			//       Verify that all built-in resources conform to this rule
-			targetGvr, _ := meta.UnsafeGuessKindToResource(obj.GroupVersionKind())
-			targetGr = targetGvr.GroupResource()
+		if targetName == "" {
+			// There will be some unnamed hidden resources, which we should also ignore.
+			return nil
 		}
 
+		targetGr := setTarget(obj, custom, flags.Namespace)
 		targetNamespace := obj.GetNamespace()
-		if targetNamespace == "" {
-			targetNamespace = defaultNamespace(targetGr, custom, flags.Namespace)
-			if targetNamespace != "" {
-				obj.SetNamespace(targetNamespace)
-			}
-		}
 
 		if targetNamespace != "" && wantNamespace != "" && targetNamespace != wantNamespace {
 			return nil
@@ -159,15 +146,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 			return err
 		}
 
-		t := obj.GetCreationTimestamp()
-		if t.IsZero() {
-			obj.SetCreationTimestamp(metav1.Time{Time: start})
-		}
-
-		uid := obj.GetUID()
-		if uid == "" {
-			obj.SetUID(uuid.NewUUID())
-		}
+		setCreationMetadata(obj, start)
 
 		if flags.Validate {
 			if err := validator.validate(ctx, custom, obj, nil); err != nil {
@@ -212,17 +191,46 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		return nil
 	}
 
-	// Custom resources whose definition may follow later in the input.
-	var pending []*unstructured.Unstructured
-	err = decodeToUnstructured(reader, func(obj *unstructured.Unstructured) error {
-		if obj.GetName() == "" {
-			// There will be some unnamed hidden resources, which we should also ignore.
-			return nil
-		}
+	err = visitResources(ctx, registry, reader, put)
+	if err != nil {
+		return err
+	}
 
+	if flags.Output == "key" {
+		fmt.Fprintf(os.Stderr, "put %d keys\n", count)
+	}
+	return nil
+}
+
+// setTarget returns the resource of the object, and sets its namespace if it does not specify one.
+// custom is nil if it is not a known custom resource.
+func setTarget(obj *unstructured.Unstructured, custom *customresource.Resource, namespace string) schema.GroupResource {
+	var gr schema.GroupResource
+	if custom != nil {
+		gr = custom.GroupResource
+	} else {
+		// TODO: Use a safe way to convert GVK to GVR
+		//       Verify that all built-in resources conform to this rule
+		gvr, _ := meta.UnsafeGuessKindToResource(obj.GroupVersionKind())
+		gr = gvr.GroupResource()
+	}
+
+	if obj.GetNamespace() == "" {
+		if namespace = defaultNamespace(gr, custom, namespace); namespace != "" {
+			obj.SetNamespace(namespace)
+		}
+	}
+	return gr
+}
+
+// visitResources visits the objects of the reader, along with the custom resource they belong to.
+// Custom resources without a known definition are visited last, as it may follow later in the input.
+func visitResources(ctx context.Context, registry *customresource.Registry, reader io.Reader, visit func(obj *unstructured.Unstructured, custom *customresource.Resource) error) error {
+	var pending []*unstructured.Unstructured
+	err := decodeToUnstructured(reader, func(obj *unstructured.Unstructured) error {
 		gk := obj.GroupVersionKind().GroupKind()
 		if !scheme.IsCustomGroup(gk.Group) {
-			return put(obj, nil)
+			return visit(obj, nil)
 		}
 		custom, err := registry.FindKind(ctx, gk)
 		if err != nil {
@@ -232,7 +240,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 			pending = append(pending, obj)
 			return nil
 		}
-		return put(obj, custom)
+		return visit(obj, custom)
 	})
 	if err != nil {
 		return err
@@ -242,13 +250,9 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		if err != nil {
 			return err
 		}
-		if err := put(obj, custom); err != nil {
+		if err := visit(obj, custom); err != nil {
 			return err
 		}
-	}
-
-	if flags.Output == "key" {
-		fmt.Fprintf(os.Stderr, "put %d keys\n", count)
 	}
 	return nil
 }

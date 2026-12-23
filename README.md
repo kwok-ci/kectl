@@ -69,9 +69,25 @@ kectl patch services -n default kubernetes --type json -p '[{"op":"remove","path
 kectl patch services -n default kubernetes --patch-file patch.yaml
 ```
 
+### Manage objects like with kubectl
+
+``` bash
+# create or update, compatible with the last applied configuration of kubectl apply
+kectl apply -f manifests.yaml
+# fails if an object already exists
+kectl create -f manifests.yaml
+# fails if an object does not exist yet
+kectl replace -f manifests.yaml
+kectl label pods -n default web tier=frontend old-label-
+kectl annotate pods -n default web note=hello --overwrite
+```
+
+These write to etcd directly, so there is no admission, no allocation such as of cluster IPs,
+and `metadata.generation` does not change.
+
 ### Validation of custom resources
 
-`put` and `patch` validate custom resources against the schema and the CEL rules of their CustomResourceDefinition,
+All commands that write objects, except for replaying a snapshot, validate custom resources against the schema and the CEL rules of their CustomResourceDefinition,
 and refuse unknown fields. Rules that compare with the previous object (`oldSelf`) are not checked,
 so that immutable data can still be modified. Use `--validate=false` to store an object anyway.
 
