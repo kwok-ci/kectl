@@ -19,12 +19,14 @@ limitations under the License.
 package cmd
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,4 +77,52 @@ func TestRecordInterrupted(t *testing.T) {
 	if _, err := io.Copy(io.Discard, r); err != nil {
 		t.Errorf("the recording is truncated: %v", err)
 	}
+}
+
+func TestRecordKeepsPreviousRecording(t *testing.T) {
+	previous := strings.Repeat("the previous recording\n", 100)
+	const (
+		object = `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a","namespace":"x"}}`
+	)
+	for _, name := range []string{"recording.yaml", "recording.yaml.gz"} {
+		for _, tt := range []struct {
+			name   string
+			client client.Client
+			keep   bool
+		}{
+			{name: "etcd fails", client: &failingClient{}, keep: true},
+			{name: "nothing to record", client: newFakeClient(fakeStore{})},
+			{name: "one object", client: newFakeClient(fakeStore{"/registry/configmaps/x/a": object})},
+		} {
+			t.Run(name+"/"+tt.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), name)
+				if err := os.WriteFile(path, []byte(previous), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				err := recordCommand(t.Context(), tt.client, &recordFlagpole{Prefix: "/registry", Path: path, Snapshot: true})
+				if (err != nil) != tt.keep {
+					t.Fatalf("err = %v, want error %v", err, tt.keep)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.keep && string(got) != previous {
+					t.Errorf("the previous recording was changed to %q", got)
+				}
+				if !tt.keep && bytes.Contains(got, []byte("previous")) {
+					t.Errorf("the previous recording is still part of %q", got)
+				}
+			})
+		}
+	}
+}
+
+// failingClient is not able to reach etcd.
+type failingClient struct {
+	client.Client
+}
+
+func (c *failingClient) Get(context.Context, string, ...client.OpOption) (int64, error) {
+	return 0, errors.New("unreachable")
 }
