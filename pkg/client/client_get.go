@@ -39,11 +39,19 @@ func (c *client) Get(ctx context.Context, prefix string, opOpts ...OpOption) (re
 		return 0, err
 	}
 
-	opts := make([]clientv3.OpOption, 0, 3)
+	opts := make([]clientv3.OpOption, 0, 4)
 
 	// specify whether it is a key or a prefix
 	if !single {
-		opts = append(opts, clientv3.WithPrefix())
+		// The end is fixed, as the key moves forward when paging.
+		opts = append(opts, clientv3.WithRange(clientv3.GetPrefixRangeEnd(path)))
+		if opt.pageLimit > 0 {
+			opts = append(opts, clientv3.WithLimit(opt.pageLimit))
+		}
+	}
+
+	if opt.keysOnly {
+		opts = append(opts, clientv3.WithKeysOnly())
 	}
 
 	// specify an explicit revision and always use it
@@ -54,7 +62,7 @@ func (c *client) Get(ctx context.Context, prefix string, opOpts ...OpOption) (re
 
 	// it is a key or it is not paging
 	if single {
-		resp, err := c.client.Get(ctx, path, opts...)
+		resp, err := c.get(ctx, path, opts...)
 		if err != nil {
 			return 0, err
 		}
@@ -67,7 +75,7 @@ func (c *client) Get(ctx context.Context, prefix string, opOpts ...OpOption) (re
 	}
 
 	for key := path; ; {
-		resp, err := c.client.Get(ctx, key, opts...)
+		resp, err := c.get(ctx, key, opts...)
 		if err != nil {
 			return 0, err
 		}
@@ -92,6 +100,12 @@ func (c *client) Get(ctx context.Context, prefix string, opOpts ...OpOption) (re
 	}
 
 	return rev, nil
+}
+
+func (c *client) get(ctx context.Context, key string, opts ...clientv3.OpOption) (*clientv3.GetResponse, error) {
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
+	return c.client.Get(ctx, key, opts...)
 }
 
 func iterateGetList(kvs []*mvccpb.KeyValue, callback func(kv *KeyValue) error) error {

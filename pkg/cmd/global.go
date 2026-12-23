@@ -64,6 +64,7 @@ type clientConfig struct {
 	dialTimeout      time.Duration
 	keepAliveTime    time.Duration
 	keepAliveTimeout time.Duration
+	commandTimeout   time.Duration
 	scfg             *secureCfg
 	acfg             *authCfg
 }
@@ -85,6 +86,10 @@ func clientConfigFromCmd(cmd *cobra.Command) (*clientConfig, error) {
 		return nil, err
 	}
 	cfg.keepAliveTimeout, err = cmd.Flags().GetDuration("keepalive-timeout")
+	if err != nil {
+		return nil, err
+	}
+	cfg.commandTimeout, err = cmd.Flags().GetDuration("command-timeout")
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +122,7 @@ func (cc *clientConfig) client() (client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.NewClient(cli), nil
+	return client.NewClient(cli, client.WithRequestTimeout(cc.commandTimeout)), nil
 }
 
 func newClientCfg(endpoints []string, dialTimeout, keepAliveTime, keepAliveTimeout time.Duration, scfg *secureCfg, acfg *authCfg) (*clientv3.Config, error) {

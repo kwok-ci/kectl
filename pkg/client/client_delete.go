@@ -42,6 +42,17 @@ func (c *client) Delete(ctx context.Context, prefix string, opOpts ...OpOption) 
 		opts = append(opts, clientv3.WithPrevKV())
 	}
 
+	if single {
+		var cancel context.CancelFunc
+		ctx, cancel = c.withRequestTimeout(ctx)
+		defer cancel()
+	} else if c.requestTimeout > 0 {
+		// Deleting many keys takes long, and etcd completes it even if the request times out.
+		// So do not limit it, only make sure that etcd answers.
+		if _, err := c.get(ctx, path, clientv3.WithPrefix(), clientv3.WithLimit(1), clientv3.WithKeysOnly()); err != nil {
+			return err
+		}
+	}
 	resp, err := c.client.Delete(ctx, path, opts...)
 	if err != nil {
 		return err

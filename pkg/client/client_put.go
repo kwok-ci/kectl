@@ -72,6 +72,9 @@ func (c *client) Put(ctx context.Context, prefix string, value []byte, opOpts ..
 
 // put returns the previous value, if it is asked for by the options.
 func (c *client) put(ctx context.Context, path, value string, modRev *int64, opts []clientv3.OpOption) (*mvccpb.KeyValue, error) {
+	ctx, cancel := c.withRequestTimeout(ctx)
+	defer cancel()
+
 	if modRev == nil {
 		resp, err := c.client.Put(ctx, path, value, opts...)
 		if err != nil {

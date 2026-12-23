@@ -19,6 +19,7 @@ package client
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/scheme"
@@ -44,14 +45,38 @@ type Client interface {
 
 // client is the etcd client.
 type client struct {
-	client *clientv3.Client
+	client         *clientv3.Client
+	requestTimeout time.Duration
+}
+
+// withRequestTimeout bounds a single etcd request, no timeout is applied if it is not set.
+func (c *client) withRequestTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c.requestTimeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, c.requestTimeout)
+}
+
+// ClientOption is the option for the client.
+type ClientOption func(*client)
+
+// WithRequestTimeout sets the timeout of each get, put and delete request.
+// A paginated get applies it to every page. Watches and the deletion of several objects are not limited.
+func WithRequestTimeout(timeout time.Duration) ClientOption {
+	return func(c *client) {
+		c.requestTimeout = timeout
+	}
 }
 
 // NewClient creates a new client on top of the etcd client.
-func NewClient(cli *clientv3.Client) Client {
-	return &client{
+func NewClient(cli *clientv3.Client, opts ...ClientOption) Client {
+	c := &client{
 		client: cli,
 	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // ErrConflict means that the target has been modified in the meantime.
