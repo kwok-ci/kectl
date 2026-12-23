@@ -141,6 +141,12 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 
 		targetGr := targetGvr.GroupResource()
 		targetNamespace := obj.GetNamespace()
+		if targetNamespace == "" {
+			targetNamespace = defaultNamespace(targetGr, flags.Namespace)
+			if targetNamespace != "" {
+				obj.SetNamespace(targetNamespace)
+			}
+		}
 
 		if targetNamespace != "" && wantNamespace != "" && targetNamespace != wantNamespace {
 			return nil
@@ -221,6 +227,23 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		fmt.Fprintf(os.Stderr, "put %d keys\n", count)
 	}
 	return nil
+}
+
+// defaultNamespace returns the namespace of an object that does not specify one,
+// which is empty for cluster-scoped resources.
+func defaultNamespace(gr schema.GroupResource, namespace string) string {
+	_, namespaced, found := wellknown.CorrectGroupResource(gr)
+	switch {
+	case !found:
+		// Whether a custom resource is namespaced is unknown, so rely on what is asked for.
+		return namespace
+	case !namespaced:
+		return ""
+	case namespace == "":
+		return "default"
+	default:
+		return namespace
+	}
 }
 
 func decodeToUnstructured(reader io.Reader, visitFunc func(obj *unstructured.Unstructured) error) error {
