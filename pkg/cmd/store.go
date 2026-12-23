@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/customresource"
@@ -30,8 +31,10 @@ import (
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
 	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/uuid"
 )
 
 // customResourceValidator validates custom resources before they are stored.
@@ -193,7 +196,23 @@ func (s *store) tryUpdate(ctx context.Context, gr schema.GroupResource, name, na
 		client.WithModRevision(stored.ModRevision),
 		client.WithResponse(s.printer.Print),
 	)...)
-	return err
+	if err != nil {
+		return err
+	}
+	if customresource.IsDefinition(gk) {
+		s.customResources.Invalidate()
+	}
+	return nil
+}
+
+// setCreationMetadata sets what kube-apiserver sets on creation, unless it is already set.
+func setCreationMetadata(obj *unstructured.Unstructured, now time.Time) {
+	if t := obj.GetCreationTimestamp(); t.IsZero() {
+		obj.SetCreationTimestamp(metav1.Time{Time: now})
+	}
+	if obj.GetUID() == "" {
+		obj.SetUID(uuid.NewUUID())
+	}
 }
 
 // encodeForStorage returns the object as it is stored in etcd.

@@ -31,11 +31,9 @@ import (
 	"github.com/kwok-ci/kectl/pkg/wellknown"
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -148,15 +146,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 			return err
 		}
 
-		t := obj.GetCreationTimestamp()
-		if t.IsZero() {
-			obj.SetCreationTimestamp(metav1.Time{Time: start})
-		}
-
-		uid := obj.GetUID()
-		if uid == "" {
-			obj.SetUID(uuid.NewUUID())
-		}
+		setCreationMetadata(obj, start)
 
 		if flags.Validate {
 			if err := validator.validate(ctx, custom, obj, nil); err != nil {
