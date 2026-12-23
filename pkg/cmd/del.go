@@ -40,7 +40,7 @@ func newCtlDelCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Args:    cobra.RangeArgs(0, 2),
-		Use:     "delete [resource] [name]",
+		Use:     "delete [resource] [name] | [resource]/[name]",
 		Aliases: []string{"del"},
 		Short:   "Deletes the resource of k8s in etcd",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -70,17 +70,18 @@ func delCommand(ctx context.Context, etcdclient client.Client, flags *delFlagpol
 	var targetName string
 	var targetNamespace string
 	if len(args) != 0 {
-		if len(args) >= 2 {
-			targetName = args[1]
-			// An empty name would select every object instead of one.
-			if targetName == "" {
-				return fmt.Errorf("resource name must not be empty")
-			}
+		resource, name, hasName, err := parseArgs(args)
+		if err != nil {
+			return err
 		}
+		// An empty name would select every object instead of one.
+		if hasName && name == "" {
+			return fmt.Errorf("resource name must not be empty")
+		}
+		targetName = name
 
-		var err error
 		customResources := customresource.NewCache(etcdclient, flags.Prefix)
-		targetGr, targetNamespace, err = resolveResource(ctx, customResources, args[0], flags.Namespace, flags.AllNamespace)
+		targetGr, targetNamespace, err = resolveResource(ctx, customResources, resource, flags.Namespace, flags.AllNamespace)
 		if err != nil {
 			return err
 		}

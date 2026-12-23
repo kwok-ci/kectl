@@ -59,6 +59,30 @@ func resolveResource(ctx context.Context, customResources *customresource.Cache,
 	return correctGr, namespace, nil
 }
 
+// parseArgs returns the resource and name of the forms TYPE, TYPE NAME and TYPE/NAME.
+func parseArgs(args []string) (resource, name string, hasName bool, err error) {
+	if !strings.Contains(args[0], "/") {
+		if len(args) == 1 {
+			return args[0], "", false, nil
+		}
+		return args[0], args[1], true, nil
+	}
+	if len(args) != 1 {
+		return "", "", false, fmt.Errorf("a name can not be given in addition to %q", args[0])
+	}
+	resource, name, err = splitTypeName(args[0])
+	return resource, name, true, err
+}
+
+// splitTypeName splits the form TYPE/NAME.
+func splitTypeName(arg string) (resource, name string, err error) {
+	resource, name, _ = strings.Cut(arg, "/")
+	if resource == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", fmt.Errorf("arguments in resource/name form must have a single resource and name, not %q", arg)
+	}
+	return resource, name, nil
+}
+
 // target is a single object that is asked for on the command line.
 type target struct {
 	schema.GroupResource
@@ -99,12 +123,12 @@ func resolveArgs(ctx context.Context, customResources *customresource.Cache, arg
 	var pairs [][2]string
 	if strings.Contains(strings.Join(args, ""), "/") {
 		for _, arg := range args {
-			resource, name, ok := strings.Cut(arg, "/")
-			if !ok {
+			if !strings.Contains(arg, "/") {
 				return nil, errors.New("there is no need to specify a resource type as a separate argument when passing arguments in resource/name form")
 			}
-			if resource == "" || name == "" || strings.Contains(name, "/") {
-				return nil, fmt.Errorf("arguments in resource/name form must have a single resource and name, not %q", arg)
+			resource, name, err := splitTypeName(arg)
+			if err != nil {
+				return nil, err
 			}
 			pairs = append(pairs, [2]string{resource, name})
 		}

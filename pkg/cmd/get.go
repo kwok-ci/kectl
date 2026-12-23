@@ -43,7 +43,7 @@ func newCtlGetCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Args:  cobra.RangeArgs(0, 2),
-		Use:   "get [resource] [name]",
+		Use:   "get [resource] [name] | [resource]/[name]",
 		Short: "Gets the resource of k8s in etcd",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			etcdclient, err := clientFromCmd(cmd)
@@ -75,13 +75,14 @@ func getCommand(ctx context.Context, etcdclient client.Client, flags *getFlagpol
 	var targetName string
 	var targetNamespace string
 	if len(args) != 0 {
-		if len(args) >= 2 {
-			targetName = args[1]
+		resource, name, _, err := parseArgs(args)
+		if err != nil {
+			return err
 		}
+		targetName = name
 
-		var err error
 		customResources := customresource.NewCache(etcdclient, flags.Prefix)
-		targetGr, targetNamespace, err = resolveResource(ctx, customResources, args[0], flags.Namespace, flags.AllNamespace)
+		targetGr, targetNamespace, err = resolveResource(ctx, customResources, resource, flags.Namespace, flags.AllNamespace)
 		if err != nil {
 			return err
 		}
