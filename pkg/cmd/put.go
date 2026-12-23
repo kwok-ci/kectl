@@ -26,7 +26,6 @@ import (
 
 	"github.com/kwok-ci/kectl/pkg/client"
 	"github.com/kwok-ci/kectl/pkg/customresource"
-	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
@@ -155,15 +154,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 			obj.SetUID(uuid.NewUUID())
 		}
 
-		obj.SetResourceVersion("")
-		obj.SetSelfLink("")
-
-		data, err := obj.MarshalJSON()
-		if err != nil {
-			return err
-		}
-
-		_, data, err = encoding.Convert(scheme.Codecs, encoding.JSONMediaType, mediaType, data)
+		data, err := encodeForStorage(obj, mediaType)
 		if err != nil {
 			return err
 		}

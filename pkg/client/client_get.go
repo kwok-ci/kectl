@@ -97,8 +97,9 @@ func (c *client) Get(ctx context.Context, prefix string, opOpts ...OpOption) (re
 func iterateGetList(kvs []*mvccpb.KeyValue, callback func(kv *KeyValue) error) error {
 	for _, kv := range kvs {
 		err := callback(&KeyValue{
-			Key:   kv.Key,
-			Value: kv.Value,
+			Key:         kv.Key,
+			Value:       kv.Value,
+			ModRevision: kv.ModRevision,
 		})
 		if err != nil {
 			return err

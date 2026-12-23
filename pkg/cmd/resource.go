@@ -18,10 +18,15 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/kwok-ci/kectl/pkg/customresource"
 	"github.com/kwok-ci/kectl/pkg/wellknown"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -52,4 +57,110 @@ func resolveResource(ctx context.Context, customResources *customresource.Cache,
 		namespace = "default"
 	}
 	return correctGr, namespace, nil
+}
+
+// target is a single object that is asked for on the command line.
+type target struct {
+	schema.GroupResource
+	name      string
+	namespace string
+}
+
+// resolveTargets returns the objects that are identified by files or by arguments, with the same forms as kubectl:
+// TYPE NAME..., TYPE1,TYPE2 NAME... and TYPE/NAME...
+func resolveTargets(ctx context.Context, customResources *customresource.Cache, filenames, args []string, namespace string) ([]target, error) {
+	if len(filenames) == 0 {
+		return resolveArgs(ctx, customResources, args, namespace)
+	}
+	if len(args) != 0 {
+		return nil, errors.New("when files or stdin are provided as resource input, you may not specify resource arguments as well")
+	}
+
+	var targets []target
+	err := visitFiles(ctx, customResources, filenames, namespace, func(obj *unstructured.Unstructured, gr schema.GroupResource) error {
+		targets = append(targets, target{GroupResource: gr, name: obj.GetName(), namespace: obj.GetNamespace()})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(targets) == 0 {
+		return nil, errors.New("no objects found in the files")
+	}
+	return targets, nil
+}
+
+func resolveArgs(ctx context.Context, customResources *customresource.Cache, args []string, namespace string) ([]target, error) {
+	if len(args) == 0 {
+		return nil, errors.New("you must provide one or more resources by argument or filename")
+	}
+
+	// The type and name of each object.
+	var pairs [][2]string
+	if strings.Contains(strings.Join(args, ""), "/") {
+		for _, arg := range args {
+			resource, name, ok := strings.Cut(arg, "/")
+			if !ok {
+				return nil, errors.New("there is no need to specify a resource type as a separate argument when passing arguments in resource/name form")
+			}
+			if resource == "" || name == "" || strings.Contains(name, "/") {
+				return nil, fmt.Errorf("arguments in resource/name form must have a single resource and name, not %q", arg)
+			}
+			pairs = append(pairs, [2]string{resource, name})
+		}
+	} else {
+		if len(args) == 1 {
+			return nil, errors.New("resource(s) were provided, but no name was specified")
+		}
+		for _, resource := range strings.Split(args[0], ",") {
+			for _, name := range args[1:] {
+				if name == "" {
+					return nil, errors.New("resource name must not be empty")
+				}
+				pairs = append(pairs, [2]string{resource, name})
+			}
+		}
+	}
+
+	targets := make([]target, 0, len(pairs))
+	for _, pair := range pairs {
+		gr, ns, err := resolveResource(ctx, customResources, pair[0], namespace, false)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, target{GroupResource: gr, name: pair[1], namespace: ns})
+	}
+	return targets, nil
+}
+
+// visitFiles visits the objects of the files, - is stdin. Their namespace is set if they do not specify one.
+func visitFiles(ctx context.Context, customResources *customresource.Cache, filenames []string, namespace string, visit func(obj *unstructured.Unstructured, gr schema.GroupResource) error) error {
+	readers := make([]io.Reader, 0, 2*len(filenames))
+	for _, name := range filenames {
+		if name == "-" {
+			readers = append(readers, os.Stdin)
+		} else {
+			f, err := os.Open(name)
+			if err != nil {
+				return err
+			}
+			defer func() {
+				_ = f.Close()
+			}()
+			readers = append(readers, f)
+		}
+		readers = append(readers, strings.NewReader("\n---\n"))
+	}
+
+	return visitResources(ctx, customResources, io.MultiReader(readers...), func(obj *unstructured.Unstructured, custom *customresource.Resource) error {
+		kind, name := obj.GetKind(), obj.GetName()
+		if name == "" {
+			return fmt.Errorf("%s: resource name must not be empty", kind)
+		}
+		gr := setTarget(obj, custom, namespace)
+		if ns := obj.GetNamespace(); namespace != "" && ns != "" && ns != namespace {
+			return fmt.Errorf("%s %q: the namespace %q does not match the namespace %q that is asked for", kind, name, ns, namespace)
+		}
+		return visit(obj, gr)
+	})
 }
