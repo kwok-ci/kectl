@@ -62,6 +62,8 @@ type Loader struct {
 
 	handle *handle.Handle
 	clock  clock.Clock
+
+	failures int
 }
 
 // NewLoader creates a new snapshot Loader.
@@ -76,6 +78,17 @@ func NewLoader(loadConfig LoadConfig) (*Loader, error) {
 	}
 
 	return l, nil
+}
+
+// Failures returns how many objects and changes could not be loaded or replayed so far.
+// They are logged and skipped, without failing Load or Replay.
+func (l *Loader) Failures() int {
+	return l.failures
+}
+
+func (l *Loader) fail(msg string, args ...any) {
+	l.failures++
+	slog.Warn(msg, args...)
 }
 
 // AllowHandle allows the handle to be used
@@ -100,7 +113,7 @@ func (l *Loader) Load(ctx context.Context, decoder *yaml.Decoder) error {
 	apply := func(obj *unstructured.Unstructured) {
 		err := l.applyResource(ctx, obj)
 		if err != nil {
-			slog.Warn("failed to apply resource",
+			l.fail("failed to apply resource",
 				"err", err,
 				"kind", obj.GetKind(),
 				"name", handle.KObj(obj),
@@ -128,7 +141,7 @@ func (l *Loader) Load(ctx context.Context, decoder *yaml.Decoder) error {
 			if _, ok := errors.AsType[*yaml.ReadError](err); ok {
 				return err
 			}
-			slog.Warn("failed to decode object",
+			l.fail("failed to decode object",
 				"err", err,
 			)
 			continue
@@ -175,14 +188,14 @@ func (l *Loader) Replay(ctx context.Context, decoder *yaml.Decoder) error {
 				readErr = err
 				break
 			}
-			slog.Warn("failed to decode object",
+			l.fail("failed to decode object",
 				"err", err,
 			)
 			continue
 		}
 
 		if obj.GetKind() != handle.ResourcePatchType.Kind || obj.GetAPIVersion() != handle.ResourcePatchType.APIVersion {
-			slog.Warn("unexpected object",
+			l.fail("unexpected object",
 				"kind", obj.GetKind(),
 				"apiVersion", obj.GetAPIVersion(),
 			)
@@ -456,7 +469,7 @@ func (l *Loader) applyResourcePatch(ctx context.Context, resourcePatch *handle.R
 	case v1alpha1.PatchMethodDelete:
 		err := l.delData(ctx, gvr, name, namespace)
 		if err != nil {
-			slog.Warn("Failed to delete resource", "err", err)
+			l.fail("Failed to delete resource", "err", err)
 			return
 		}
 
@@ -464,13 +477,13 @@ func (l *Loader) applyResourcePatch(ctx context.Context, resourcePatch *handle.R
 		obj := &unstructured.Unstructured{}
 		err := obj.UnmarshalJSON(resourcePatch.Template)
 		if err != nil {
-			slog.Warn("Failed to unmarshal resource", "err", err)
+			l.fail("Failed to unmarshal resource", "err", err)
 			return
 		}
 
 		err = l.putData(ctx, gvr, obj)
 		if err != nil {
-			slog.Warn("Failed to put resource",
+			l.fail("Failed to put resource",
 				"err", err,
 				"kind", obj.GetKind(),
 				"name", handle.KObj(obj),
@@ -483,7 +496,7 @@ func (l *Loader) applyResourcePatch(ctx context.Context, resourcePatch *handle.R
 		if original == nil {
 			origin, err := l.getData(ctx, gvr, name, namespace)
 			if err != nil {
-				slog.Warn("Failed to get original resource",
+				l.fail("Failed to get original resource",
 					"err", err,
 					"gvr", gvr,
 					"name", key,
@@ -501,13 +514,13 @@ func (l *Loader) applyResourcePatch(ctx context.Context, resourcePatch *handle.R
 		obj := &unstructured.Unstructured{}
 		err := obj.UnmarshalJSON(original)
 		if err != nil {
-			slog.Warn("Failed to unmarshal resource", "err", err)
+			l.fail("Failed to unmarshal resource", "err", err)
 			return
 		}
 
 		err = l.patchData(ctx, gvr, obj, resourcePatch.Template)
 		if err != nil {
-			slog.Warn("Failed to patch resource",
+			l.fail("Failed to patch resource",
 				"err", err,
 				"kind", obj.GetKind(),
 				"name", handle.KObj(obj),
