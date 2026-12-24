@@ -67,7 +67,6 @@ func TestPutCustomResource(t *testing.T) {
 		name  string
 		store fakeStore
 		input string
-		args  []string
 		flags putFlagpole
 		want  []string
 	}{
@@ -84,12 +83,11 @@ func TestPutCustomResource(t *testing.T) {
 			want:  []string{"/registry/acme.io/mice/default/a"},
 		},
 		{
-			name:  "selected by short name",
+			name:  "namespace",
 			store: fakeStore{miceKey: mice, zoosKey: zoos},
 			input: mouse + "\n---\n" + zoo,
-			args:  []string{"mo"},
 			flags: putFlagpole{Namespace: "x"},
-			want:  []string{"/registry/acme.io/mice/x/a"},
+			want:  []string{"/registry/acme.io/mice/x/a", "/registry/acme.io/zoos/a"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,7 +96,7 @@ func TestPutCustomResource(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.flags.Output, tt.flags.Prefix, tt.flags.Path = "none", "/registry", path
-			if err := putCommand(t.Context(), newFakeClient(tt.store), &tt.flags, tt.args); err != nil {
+			if err := putCommand(t.Context(), newFakeClient(tt.store), &tt.flags); err != nil {
 				t.Fatal(err)
 			}
 			if got, want := tt.store.keys(), append(tt.want, miceKey, zoosKey); !slices.Equal(got, want) {
