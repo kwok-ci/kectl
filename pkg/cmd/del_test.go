@@ -18,10 +18,52 @@ package cmd
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/kwok-ci/kectl/pkg/client"
 )
+
+func TestDeleteAll(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		flags   delFlagpole
+		args    []string
+		want    []string
+		wantErr string
+	}{
+		{name: "nothing", wantErr: "--all"},
+		{name: "namespace only", flags: delFlagpole{Namespace: "x"}, wantErr: "a resource is required"},
+		{name: "namespace and all", flags: delFlagpole{Namespace: "x", All: true}, wantErr: "a resource is required"},
+		{name: "all namespaces only", flags: delFlagpole{AllNamespace: true}, wantErr: "--all"},
+		{name: "all", flags: delFlagpole{All: true}, want: []string{"/other/a"}},
+		{name: "all of a resource", flags: delFlagpole{Namespace: "x", All: true}, args: []string{"configmaps"}, want: []string{"/other/a", "/registry/configmaps/y/a"}},
+		{name: "all and a name", flags: delFlagpole{Namespace: "x", All: true}, args: []string{"configmaps", "a"}, wantErr: "--all"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := fakeStore{"/registry/configmaps/x/a": "{}", "/registry/configmaps/y/a": "{}", "/other/a": "{}"}
+			if tt.wantErr != "" {
+				tt.want = store.keys()
+			}
+			tt.flags.Output = "none"
+			tt.flags.Prefix = "/registry"
+			err := delCommand(t.Context(), newFakeClient(store), &tt.flags, tt.args)
+			checkError(t, err, tt.wantErr)
+			if got := store.keys(); !slices.Equal(got, tt.want) {
+				t.Errorf("keys = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeleteEmptyPrefix(t *testing.T) {
+	store := fakeStore{"/registry/configmaps/x/a": "{}"}
+	err := delCommand(t.Context(), newFakeClient(store), &delFlagpole{Output: "none", All: true}, nil)
+	checkError(t, err, "prefix is required")
+	if len(store) != 1 {
+		t.Error("deleted with an empty prefix")
+	}
+}
 
 type deleteClient struct {
 	client.Client
