@@ -78,7 +78,8 @@ func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordF
 		return err
 	}
 
-	f, err := os.OpenFile(flags.Path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+	// An existing recording is only overwritten once there is something to record.
+	f, err := openOverwriteFile(flags.Path)
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,14 @@ func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordF
 
 	wc := compress.Compress(flags.Path, f)
 	defer func() {
+		// Closing writes the end of the compressed data, even if there is none.
+		if err != nil && !f.overwritten {
+			return
+		}
 		err = errors.Join(err, wc.Close())
+		if err == nil {
+			err = f.overwrite()
+		}
 	}()
 
 	// Stop on a signal instead of being killed by it, so that the
@@ -121,5 +129,46 @@ func recordCommand(ctx context.Context, etcdclient client.Client, flags *recordF
 		return err
 	}
 
+	return nil
+}
+
+// overwriteFile keeps the previous content of the file until the first write.
+type overwriteFile struct {
+	*os.File
+	overwritten bool
+}
+
+func openOverwriteFile(path string) (*overwriteFile, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0666)
+	if err != nil {
+		return nil, err
+	}
+	return &overwriteFile{File: f}, nil
+}
+
+// Write overwrites the file.
+func (f *overwriteFile) Write(p []byte) (int, error) {
+	if err := f.overwrite(); err != nil {
+		return 0, err
+	}
+	return f.File.Write(p)
+}
+
+// overwrite drops the previous content, unless that is already done.
+func (f *overwriteFile) overwrite() error {
+	if f.overwritten {
+		return nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	// Pipes and devices have no content to drop.
+	if info.Mode().IsRegular() {
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	}
+	f.overwritten = true
 	return nil
 }
