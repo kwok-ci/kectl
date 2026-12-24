@@ -45,31 +45,25 @@ import (
 )
 
 type putFlagpole struct {
-	Namespace    string
-	Output       string
-	Path         string
-	Prefix       string
-	AllNamespace bool
+	Namespace string
+	Output    string
+	Path      string
+	Prefix    string
 }
 
 func newCtlPutCommand() *cobra.Command {
 	flags := &putFlagpole{}
 
 	cmd := &cobra.Command{
-		Args:  cobra.RangeArgs(0, 2),
-		Use:   "put [resource] [name]",
+		Args:  cobra.NoArgs,
+		Use:   "put",
 		Short: "Puts the resource of k8s in etcd",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			etcdclient, err := clientFromCmd(cmd)
 			if err != nil {
 				return err
 			}
-			err = putCommand(cmd.Context(), etcdclient, flags, args)
-
-			if err != nil {
-				return fmt.Errorf("%v: %w", args, err)
-			}
-			return nil
+			return putCommand(cmd.Context(), etcdclient, flags)
 		},
 	}
 
@@ -77,12 +71,11 @@ func newCtlPutCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&flags.Namespace, "namespace", "n", "", "namespace of resource")
 	cmd.Flags().StringVar(&flags.Prefix, "prefix", "/registry", "prefix to prepend to the resource")
 	cmd.Flags().StringVar(&flags.Path, "path", "", "path of the file")
-	cmd.Flags().BoolVarP(&flags.AllNamespace, "all-namespace", "A", false, "all namespace")
 
 	return cmd
 }
 
-func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpole, args []string) error {
+func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpole) error {
 	var reader io.Reader
 	var err error
 	switch flags.Path {
@@ -97,21 +90,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		}
 	}
 
-	var wantGr *schema.GroupResource
-	var wantName string
-	wantNamespace := flags.Namespace
 	customResources := customresource.NewCache(etcdclient, flags.Prefix)
-	if len(args) != 0 {
-		var gr schema.GroupResource
-		gr, wantNamespace, err = resolveResource(ctx, customResources, args[0], flags.Namespace, flags.AllNamespace)
-		if err != nil {
-			return err
-		}
-		wantGr = &gr
-		if len(args) >= 2 {
-			wantName = args[1]
-		}
-	}
 
 	start := time.Now()
 
@@ -132,15 +111,7 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 		targetGr := setTarget(obj, custom, flags.Namespace)
 		targetNamespace := obj.GetNamespace()
 
-		if targetNamespace != "" && wantNamespace != "" && targetNamespace != wantNamespace {
-			return nil
-		}
-
-		if wantGr != nil && *wantGr != targetGr {
-			return nil
-		}
-
-		if wantName != "" && wantName != targetName {
+		if targetNamespace != "" && flags.Namespace != "" && targetNamespace != flags.Namespace {
 			return nil
 		}
 

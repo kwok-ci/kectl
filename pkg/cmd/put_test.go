@@ -74,7 +74,7 @@ func TestPutNamespace(t *testing.T) {
 			}
 			c := &putClient{}
 			flags := &putFlagpole{Output: "none", Prefix: "/registry", Path: path, Namespace: tt.namespace}
-			if err := putCommand(t.Context(), c, flags, nil); err != nil {
+			if err := putCommand(t.Context(), c, flags); err != nil {
 				t.Fatal(err)
 			}
 			if len(c.values) != 1 {
