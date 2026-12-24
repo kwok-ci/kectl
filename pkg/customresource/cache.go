@@ -35,6 +35,8 @@ type Resource struct {
 	schema.GroupResource
 	Kind       string
 	Namespaced bool
+	// Definition is the JSON of the CustomResourceDefinition.
+	Definition []byte
 
 	singular   string
 	shortNames []string
@@ -197,6 +199,7 @@ func parse(data []byte) (*Resource, error) {
 		GroupResource: schema.GroupResource{Group: crd.Spec.Group, Resource: names.Plural},
 		Kind:          names.Kind,
 		Namespaced:    crd.Spec.Scope == apiextensionsv1.NamespaceScoped,
+		Definition:    data,
 		singular:      names.Singular,
 		shortNames:    names.ShortNames,
 	}, nil

@@ -20,16 +20,63 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"time"
 
 	"github.com/kwok-ci/kectl/pkg/client"
+	"github.com/kwok-ci/kectl/pkg/customresource"
+	"github.com/kwok-ci/kectl/pkg/customresource/validation"
 	"github.com/kwok-ci/kectl/pkg/encoding"
 	"github.com/kwok-ci/kectl/pkg/printer"
 	"github.com/kwok-ci/kectl/pkg/scheme"
 	"k8s.io/apimachinery/pkg/api/equality"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/uuid"
 )
+
+// customResourceValidator validates custom resources before they are stored.
+type customResourceValidator struct {
+	// validators are kept per resource read from etcd, so that a changed definition gets a new one.
+	validators map[*customresource.Resource]*validation.Validator
+	warned     map[schema.GroupKind]bool
+}
+
+func newCustomResourceValidator() *customResourceValidator {
+	return &customResourceValidator{
+		validators: map[*customresource.Resource]*validation.Validator{},
+		warned:     map[schema.GroupKind]bool{},
+	}
+}
+
+// validate validates the object if it is a custom resource.
+// custom is nil if there is no definition of it, old is nil if there is no previous object.
+func (v *customResourceValidator) validate(ctx context.Context, custom *customresource.Resource, obj, old *unstructured.Unstructured) error {
+	gk := obj.GroupVersionKind().GroupKind()
+	if custom == nil {
+		if scheme.IsCustomGroup(gk.Group) && !v.warned[gk] {
+			v.warned[gk] = true
+			fmt.Fprintf(os.Stderr, "warning: %s is not validated, as it has no custom resource definition\n", gk)
+		}
+		return nil
+	}
+
+	validator := v.validators[custom]
+	if validator == nil {
+		var err error
+		validator, err = validation.NewValidator(custom.Definition)
+		if err != nil {
+			return err
+		}
+		v.validators[custom] = validator
+	}
+	if err := validator.Validate(ctx, obj, old); err != nil {
+		return fmt.Errorf("%s %q is invalid, use --validate=false to store it anyway: %w", gk, obj.GetName(), err)
+	}
+	return nil
+}
 
 var errNotFound = errors.New("resource not found")
 
@@ -38,19 +85,26 @@ const maxUpdateAttempts = 5
 
 // store updates single objects.
 type store struct {
-	client  client.Client
-	printer printer.Printer
-	prefix  string
+	client          client.Client
+	customResources *customresource.Cache
+	validator       *customResourceValidator
+	printer         printer.Printer
+	prefix          string
 	// dryRun prints the objects instead of storing them.
 	dryRun bool
 }
 
-func newStore(c client.Client, p printer.Printer, prefix string) *store {
-	return &store{
-		client:  c,
-		printer: p,
-		prefix:  prefix,
+func newStore(c client.Client, customResources *customresource.Cache, p printer.Printer, prefix string, validate bool) *store {
+	s := &store{
+		client:          c,
+		customResources: customResources,
+		printer:         p,
+		prefix:          prefix,
 	}
+	if validate {
+		s.validator = newCustomResourceValidator()
+	}
+	return s
 }
 
 // update stores the object that change returns for the stored one, which is nil if there is none.
@@ -117,6 +171,20 @@ func (s *store) tryUpdate(ctx context.Context, gr schema.GroupResource, name, na
 		return s.printer.Print(stored)
 	}
 
+	gk := obj.GroupVersionKind().GroupKind()
+	if s.validator != nil {
+		var custom *customresource.Resource
+		if scheme.IsCustomGroup(gk.Group) {
+			custom, err = s.customResources.FindKind(ctx, gk)
+			if err != nil {
+				return err
+			}
+		}
+		if err := s.validator.validate(ctx, custom, obj, old); err != nil {
+			return err
+		}
+	}
+
 	data, err := encodeForStorage(obj, mediaType)
 	if err != nil {
 		return err
@@ -128,7 +196,23 @@ func (s *store) tryUpdate(ctx context.Context, gr schema.GroupResource, name, na
 		client.WithModRevision(stored.ModRevision),
 		client.WithResponse(s.printer.Print),
 	)...)
-	return err
+	if err != nil {
+		return err
+	}
+	if customresource.IsDefinition(gk) {
+		s.customResources.Invalidate()
+	}
+	return nil
+}
+
+// setCreationMetadata sets what kube-apiserver sets on creation, unless it is already set.
+func setCreationMetadata(obj *unstructured.Unstructured, now time.Time) {
+	if t := obj.GetCreationTimestamp(); t.IsZero() {
+		obj.SetCreationTimestamp(metav1.Time{Time: now})
+	}
+	if obj.GetUID() == "" {
+		obj.SetUID(uuid.NewUUID())
+	}
 }
 
 // encodeForStorage returns the object as it is stored in etcd.

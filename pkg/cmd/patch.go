@@ -50,6 +50,7 @@ type patchFlagpole struct {
 	Patch     string
 	PatchFile string
 	DryRun    string
+	Validate  bool
 }
 
 func newCtlPatchCommand() *cobra.Command {
@@ -92,6 +93,7 @@ Note: Strategic merge patch is not supported for custom resources.`,
 	cmd.Flags().StringVarP(&flags.Patch, "patch", "p", "", "the patch to be applied to the resource")
 	cmd.Flags().StringVar(&flags.PatchFile, "patch-file", "", "a file containing a patch to be applied to the resource")
 	cmd.Flags().StringVar(&flags.DryRun, "dry-run", "none", `must be "none" or "client". If client, only print the object that would be stored, without storing it`)
+	cmd.Flags().BoolVar(&flags.Validate, "validate", true, "validate custom resources against their custom resource definition")
 
 	return cmd
 }
@@ -120,7 +122,7 @@ func patchCommand(ctx context.Context, etcdclient client.Client, flags *patchFla
 		return err
 	}
 
-	s := newStore(etcdclient, p, flags.Prefix)
+	s := newStore(etcdclient, customResources, p, flags.Prefix, flags.Validate)
 	s.dryRun = dryRun
 
 	// Like kubectl, go on with the other objects if one fails.

@@ -58,13 +58,15 @@ func TestPatchCustomResource(t *testing.T) {
 		{name: "dry run", flags: patchFlagpole{Type: "merge", DryRun: "client", Patch: `{"size":2}`}, want: int64(1)},
 		{name: "server dry run", flags: patchFlagpole{Type: "merge", DryRun: "server", Patch: `{"size":2}`}, want: int64(1), wantErr: "not supported"},
 		{name: "patch and file", flags: patchFlagpole{Type: "merge", Patch: `{"size":2}`, PatchFile: "x"}, want: int64(1), wantErr: "together"},
+		{name: "invalid", flags: patchFlagpole{Type: "merge", Patch: `{"size":"x"}`}, want: int64(1), wantErr: "--validate=false"},
+		{name: "invalid dry run", flags: patchFlagpole{Type: "merge", DryRun: "client", Patch: `{"size":"x"}`}, want: int64(1), wantErr: "--validate=false"},
 		{name: "rename", flags: patchFlagpole{Type: "merge", Patch: `{"metadata":{"name":"b"}}`}, want: int64(1), wantErr: "can not be changed"},
 		{name: "no patch", flags: patchFlagpole{Type: "merge"}, want: int64(1), wantErr: "must specify --patch"},
 		{name: "missing", object: "b", flags: patchFlagpole{Type: "merge", Patch: `{"size":2}`}, want: int64(1), wantErr: "not found"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store := fakeStore{foosKey: foos, fooKey: foo}
-			tt.flags.Output, tt.flags.Prefix = "none", "/registry"
+			tt.flags.Output, tt.flags.Prefix, tt.flags.Validate = "none", "/registry", true
 			if tt.object == "" {
 				tt.object = "a"
 			}
@@ -73,6 +75,13 @@ func TestPatchCustomResource(t *testing.T) {
 			checkSize(t, store, tt.want)
 		})
 	}
+
+	t.Run("invalid without validation", func(t *testing.T) {
+		store := fakeStore{foosKey: foos, fooKey: foo}
+		flags := &patchFlagpole{Output: "none", Prefix: "/registry", Type: "merge", Patch: `{"size":"x"}`}
+		checkError(t, patchCommand(t.Context(), newFakeClient(store), flags, []string{"foo", "a"}), "")
+		checkSize(t, store, "x")
+	})
 }
 
 func TestPatchTargets(t *testing.T) {
@@ -152,7 +161,7 @@ func TestPatchBuiltinResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := fakeStore{key: string(value)}
-	flags := &patchFlagpole{Output: "none", Prefix: "/registry", Type: "strategic", Patch: `{"spec":{"containers":[{"name":"b","image":"y"}]}}`}
+	flags := &patchFlagpole{Output: "none", Prefix: "/registry", Validate: true, Type: "strategic", Patch: `{"spec":{"containers":[{"name":"b","image":"y"}]}}`}
 	if err := patchCommand(t.Context(), newFakeClient(store), flags, []string{"po", "a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +222,35 @@ func TestPatchConflict(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPutValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "object.json")
+	if err := os.WriteFile(path, []byte(strings.Replace(foo, `"size":1`, `"size":"x"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := fakeStore{foosKey: foos, fooKey: foo}
+	flags := &putFlagpole{Output: "none", Prefix: "/registry", Path: path, Validate: true}
+	checkError(t, putCommand(t.Context(), newFakeClient(store), flags, nil), "size")
+	checkSize(t, store, int64(1))
+
+	flags.Validate = false
+	checkError(t, putCommand(t.Context(), newFakeClient(store), flags, nil), "")
+	checkSize(t, store, "x")
+}
+
+func TestPutChangedDefinition(t *testing.T) {
+	// The definition is changed after an object has been validated against the old one.
+	changed := strings.Replace(foos, `"type":"integer"`, `"type":"string"`, 1)
+	path := filepath.Join(t.TempDir(), "objects.yaml")
+	input := foo + "\n---\n" + changed + "\n---\n" + strings.Replace(foo, `"size":1`, `"size":"x"`, 1)
+	if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := fakeStore{foosKey: foos}
+	flags := &putFlagpole{Output: "none", Prefix: "/registry", Path: path, Validate: true}
+	checkError(t, putCommand(t.Context(), newFakeClient(store), flags, nil), "")
+	checkSize(t, store, "x")
 }
 
 func checkError(t *testing.T, err error, want string) {

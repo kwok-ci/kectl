@@ -49,6 +49,24 @@ kubectl get services -n default kubernetes
 kectl patch services -n default kubernetes --type merge -p '{"metadata":{"creationTimestamp":"2006-01-02T15:04:05Z"}}'
 ```
 
+### Apply data
+
+``` bash
+kectl get services -n default kubernetes -o yaml | sed 's/creationTimestamp: .*/creationTimestamp: "2006-01-02T15:04:05Z"/' | kectl apply -f -
+```
+
+### Label data
+
+``` bash
+kectl label services -n default kubernetes tier=frontend
+```
+
+### Validation of custom resources
+
+`put` and `patch` validate custom resources against the schema and the CEL rules of their CustomResourceDefinition,
+and refuse unknown fields. Rules that compare with the previous object (`oldSelf`) are not checked,
+so that immutable data can still be modified. Use `--validate=false` to store an object anyway.
+
 ### Delete data
 
 ``` bash
