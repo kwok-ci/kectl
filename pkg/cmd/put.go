@@ -52,7 +52,7 @@ func newCtlPutCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Args:  cobra.RangeArgs(0, 2),
-		Use:   "put [resource] [name]",
+		Use:   "put [resource] [name] | [resource]/[name]",
 		Short: "Puts the resource of k8s in etcd",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			etcdclient, err := clientFromCmd(cmd)
@@ -97,15 +97,17 @@ func putCommand(ctx context.Context, etcdclient client.Client, flags *putFlagpol
 	wantNamespace := flags.Namespace
 	customResources := customresource.NewCache(etcdclient, flags.Prefix)
 	if len(args) != 0 {
+		resource, name, _, err := parseArgs(args)
+		if err != nil {
+			return err
+		}
+		wantName = name
 		var gr schema.GroupResource
-		gr, wantNamespace, err = resolveResource(ctx, customResources, args[0], flags.Namespace, flags.AllNamespace)
+		gr, wantNamespace, err = resolveResource(ctx, customResources, resource, flags.Namespace, flags.AllNamespace)
 		if err != nil {
 			return err
 		}
 		wantGr = &gr
-		if len(args) >= 2 {
-			wantName = args[1]
-		}
 	}
 
 	start := time.Now()
